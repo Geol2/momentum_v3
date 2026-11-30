@@ -169,6 +169,8 @@ export default function G2App() {
   speakRef.current = speak
   // 녹음 중인 소리 조각들
   const interpRef = useRef({ on: false })
+  // 목록에서 대화를 연 시각(직후의 실수 누르기로 마이크가 켜지지 않게)
+  const openedAtRef = useRef(0)
   const micRef = useRef({ chunks: [], bytes: 0, timer: null })
   const [glasses, setGlasses] = useState(null)
   const [lastGesture, setLastGesture] = useState('')
@@ -267,6 +269,7 @@ export default function G2App() {
           pinSeenRef.current = key
           pinRef.current = { key, conversationId: fx.id, project: d.conversation?.project || '', turns, idx: turns.length - 1, jobAtPin: seenRef.current.id, checkedAt: Date.now() }
           showPinRef.current?.(0, true)
+          openedAtRef.current = Date.now()
           aiConversationsApi.pinToGlasses(fx.id, last.id).catch(() => {})
         } catch (e) {
           setData((x) => ({ ...x, convsError: errorText(e) }))
@@ -305,10 +308,14 @@ export default function G2App() {
           setData((d) => ({ ...d, voice: { status: 'error', error: '마이크는 안경에서만 돼요.\nPC에서는 입력칸에 써서 물어보세요.' } }))
           break
         }
-        if (dataRef.current.voice?.status === 'recording') break
+        if (['recording', 'starting'].includes(dataRef.current.voice?.status)) break
+        // 목록에서 대화를 막 연 직후의 누르기는 무시(여는 누르기가 한 번 더 들어와 '듣는 중'이 되던 것)
+        if (Date.now() - openedAtRef.current < 1500) break
         const mic = micRef.current
         mic.chunks = []
         mic.bytes = 0
+        mic.cancelled = false
+        setData((d) => ({ ...d, voice: { status: 'starting' } }))
         try {
           await g.startMic((chunk) => {
             mic.chunks.push(chunk)
@@ -316,6 +323,12 @@ export default function G2App() {
           })
         } catch (e) {
           setData((d) => ({ ...d, voice: { status: 'error', error: `${e.message || '마이크를 켜지 못했어요.'}\n다시 눌러 보세요.` } }))
+          break
+        }
+        // 켜는 사이에 두 번 눌러 취소했으면 바로 끄기
+        if (mic.cancelled) {
+          await g.stopMic?.().catch(() => {})
+          setData((d) => ({ ...d, voice: { status: 'idle' } }))
           break
         }
         const started = Date.now()
@@ -500,6 +513,11 @@ export default function G2App() {
       case 'micCancel':
       case 'micStop': {
         const mic = micRef.current
+        if (fx.type === 'micCancel' && dataRef.current.voice?.status === 'starting') {
+          mic.cancelled = true
+          setData((d) => ({ ...d, voice: { status: 'idle' } }))
+          break
+        }
         if (dataRef.current.voice?.status !== 'recording') break
         clearInterval(mic.timer)
         await glassesRef.current?.stopMic?.().catch(() => {})

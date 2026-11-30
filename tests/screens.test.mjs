@@ -196,3 +196,13 @@ test('안경 질문은 붙여 넣은 태그를 지우고 2줄까지만 — 첫 �
   assert.ok(!page.includes('pasted_content'))
   assert.ok(page.includes('작업 사본이 아니라서 그래요.'))
 })
+
+test('Claude 묻기: 마이크 켜는 중에 두 번 누르면 목록이 아니라 취소하고 그 대화에 남는다', () => {
+  const data = { aiEnabled: true, voiceEnabled: true, voice: { status: 'starting' }, ai: { status: 'done', question: 'Q', answer: 'A' } }
+  const r = reduce({ screen: 'ask', page: 1 }, 'double', data)
+  assert.equal(r.state.screen, 'ask')
+  assert.equal(r.state.page, 0)
+  assert.deepEqual(r.effects, [{ type: 'micCancel' }])
+  // 켜는 중의 누르기는 무시
+  assert.deepEqual(reduce({ screen: 'ask' }, 'tap', data).effects, [])
+})

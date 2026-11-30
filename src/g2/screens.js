@@ -312,6 +312,7 @@ export function render(state, data) {
           : '새 대화로 물어요.'
         return frame('말하는 중', `${voice.seconds || 0}초`, `듣고 있어요...\n다 말했으면 한 번 누르세요.\n\n${ctx}`, '누르기: 끝 · 두 번: 취소')
       }
+      if (voice.status === 'starting') return frame('말하는 중', '', '마이크 켜는 중...', '두 번: 취소')
       if (voice.status === 'transcribing') return frame('말하는 중', '', '받아 적는 중...', hintBack)
       if (voice.status === 'error') return frame('Claude', '', voice.error, `${mic ? '누르기: 다시 말하기 · ' : ''}${hintBack}`)
       if (ai.status === 'loading') {
@@ -420,7 +421,7 @@ const stay = (state) => ({ state, effects: [] })
 
 export function reduce(state, gesture, data) {
   // 말하는 중에 두 번 누르기 = 녹음 취소 (뒤로 가지 않음)
-  if (state.screen === 'ask' && data.voice?.status === 'recording' && gesture === 'double') {
+  if (state.screen === 'ask' && ['recording', 'starting'].includes(data.voice?.status) && gesture === 'double') {
     // 취소하면 하던 대화의 첫 쪽(질문이 보이는 쪽)으로
     return { state: { ...state, page: 0, view: undefined }, effects: [{ type: 'micCancel' }] }
   }
@@ -532,6 +533,7 @@ export function reduce(state, gesture, data) {
       if (voice.status === 'recording') {
         return gesture === 'tap' ? { state, effects: [{ type: 'micStop' }] } : stay(state)
       }
+      if (voice.status === 'starting') return stay(state)
       if (voice.status === 'transcribing') return stay(state)
       const canSave = ai.status === 'done' && ai.steps?.length && ai.todoSave !== 'saving' && ai.todoSave !== 'saved'
       if (gesture === 'tap') {
