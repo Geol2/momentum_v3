@@ -70,6 +70,8 @@ export async function connectGlasses() {
     return bridge.onEvenHubEvent((event) => {
       const ev = event.textEvent || event.listEvent || event.sysEvent
       if (!ev) return
+      // 시스템 이벤트 중 움직임(IMU)·종료 알림은 터치가 아니에요. 예전엔 이게 '누르기'로 잘못 들어갔어요.
+      if (ev === event.sysEvent && ev.eventType == null && (ev.imuData || ev.systemExitReasonCode != null)) return
       // CLICK_EVENT는 값이 0이라 protobuf JSON에서 필드 자체가 빠져 올 수 있습니다.
       const type = ev.eventType ?? OsEventTypeList.CLICK_EVENT
       const name = {

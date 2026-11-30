@@ -2,6 +2,7 @@
 //  - 일반 브라우저: 576×288 미리보기 + 키보드/버튼으로 제스처 흉내
 //  - Even 앱 WebView: 같은 화면을 SDK로 안경에 보내고, 안경 제스처를 받습니다.
 //    (이때 폰 화면에는 이 미리보기가 그대로 보입니다)
+import { createGestureFilter } from './gestures.js'
 import { createSentenceSplitter } from './liveText.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Login from '../components/Login.jsx'
@@ -734,7 +735,13 @@ export default function G2App() {
     connectGlasses()
       .then((g) => {
         if (!g || cancelled) return
-        off = g.onGesture(handleGesture)
+        // 링·안경 입력 정리(두 번 누르기 앞의 누르기 버리기, 몰려 온 쓸기 하나로, 화면 바뀐 직후 무시)
+        const filter = createGestureFilter((gesture) => {
+          const before = stateRef.current.screen
+          handleGesture(gesture)
+          if (stateRef.current.screen !== before) filter.screenChanged()
+        })
+        off = g.onGesture(filter.input)
         setGlasses(g)
       })
       .catch((e) => console.error('[g2] 안경 연결 실패', e))
