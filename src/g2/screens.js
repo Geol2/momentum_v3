@@ -248,7 +248,11 @@ export function render(state, data) {
       const title = ai.project ? `Claude · ${ai.project}` : 'Claude'
       // 안경 마이크: 누르면 듣기 시작, 다시 누르면 끝 → 받아 적어서 바로 물어봅니다.
       if (voice.status === 'recording') {
-        return frame('말하는 중', `${voice.seconds || 0}초`, '듣고 있어요...\n\n다 말했으면 한 번 누르세요.', '누르기: 끝 · 두 번: 취소')
+        // 어느 대화에 이어 묻는지 같이 보여 줘요(취소하면 그 대화로 돌아가요)
+        const ctx = ai.status === 'done' && ai.question
+          ? `이어 묻는 대화:\nQ. ${ai.question.length > 40 ? `${ai.question.slice(0, 40)}...` : ai.question}`
+          : '새 대화로 물어요.'
+        return frame('말하는 중', `${voice.seconds || 0}초`, `듣고 있어요...\n다 말했으면 한 번 누르세요.\n\n${ctx}`, '누르기: 끝 · 두 번: 취소')
       }
       if (voice.status === 'transcribing') return frame('말하는 중', '', '받아 적는 중...', hintBack)
       if (voice.status === 'error') return frame('Claude', '', voice.error, `${mic ? '누르기: 다시 말하기 · ' : ''}${hintBack}`)
@@ -345,7 +349,8 @@ const stay = (state) => ({ state, effects: [] })
 export function reduce(state, gesture, data) {
   // 말하는 중에 두 번 누르기 = 녹음 취소 (뒤로 가지 않음)
   if (state.screen === 'ask' && data.voice?.status === 'recording' && gesture === 'double') {
-    return { state, effects: [{ type: 'micCancel' }] }
+    // 취소하면 하던 대화의 첫 쪽(질문이 보이는 쪽)으로
+    return { state: { ...state, page: 0, view: undefined }, effects: [{ type: 'micCancel' }] }
   }
   // 통역: 두 번 누르면 마이크를 끄고 홈으로
   if (state.screen === 'interp' && gesture === 'double' && data.interp?.suggestOpen) {

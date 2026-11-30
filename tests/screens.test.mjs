@@ -153,3 +153,15 @@ test('통역 기록: 위로 넘기면 지난 통역을 3개씩, 아래로 끝까
   assert.equal(st.hist, 0)
   assert.ok(JSON.stringify(render(st, data)).includes('위: 기록'))
 })
+
+test('Claude 묻기: 말하는 중에 이어 묻는 대화를 보여 주고, 취소하면 그 대화 첫 쪽으로', () => {
+  const data = { aiEnabled: true, voiceEnabled: true, voice: { status: 'recording', seconds: 3 }, ai: { status: 'done', question: '젠킨스 빌드가 왜 실패해?', answer: '로그를 보면...' } }
+  const rec = JSON.stringify(render({ screen: 'ask', page: 2 }, data))
+  assert.ok(rec.includes('이어 묻는 대화') && rec.includes('젠킨스 빌드가 왜 실패해?'))
+  const r = reduce({ screen: 'ask', page: 2, view: 'detail' }, 'double', data)
+  assert.deepEqual(r.effects, [{ type: 'micCancel' }])
+  assert.equal(r.state.page, 0)
+  assert.equal(r.state.view, undefined)
+  const after = JSON.stringify(render(r.state, { ...data, voice: { status: 'idle' } }))
+  assert.ok(after.includes('Q. 젠킨스 빌드가 왜 실패해?'))
+})
