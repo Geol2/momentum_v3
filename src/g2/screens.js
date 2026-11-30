@@ -54,6 +54,19 @@ export const HINT_H = 28
 const BODY_Y = HEADER_H
 const BODY_H = SCREEN_H - HEADER_H - HINT_H
 
+// 읽는 화면(답·통역 기록)용: 아래 안내줄 없이 본문을 끝까지(9줄). 조작법은 머리줄 오른쪽에 짧게.
+const WIDE_BODY_H = SCREEN_H - HEADER_H
+export const WIDE_PAGE_LINES = 9
+function frameWide(title, right, body) {
+  return {
+    texts: [
+      text('header', 0, 0, SCREEN_W, HEADER_H, right ? `${title}   ${right}` : title, { level: 2 }),
+      text('body', 0, BODY_Y, SCREEN_W, WIDE_BODY_H, body),
+    ],
+    capture: 'body',
+  }
+}
+
 function frame(title, right, body, hint) {
   return {
     texts: [
@@ -147,10 +160,10 @@ function clipUnits(t, max) {
   return out
 }
 
-export function paginate(text) {
+export function paginate(text, perPage = PAGE_LINES) {
   const lines = String(text ?? '').split('\n').flatMap(wrapLine)
   const pages = []
-  for (let i = 0; i < lines.length; i += PAGE_LINES) pages.push(lines.slice(i, i + PAGE_LINES).join('\n'))
+  for (let i = 0; i < lines.length; i += perPage) pages.push(lines.slice(i, i + perPage).join('\n'))
   return pages.length ? pages : ['']
 }
 
@@ -337,7 +350,9 @@ export function render(state, data) {
       const nav = ai.pinNav
       const right = nav ? `답 ${nav.idx + 1}/${nav.total} · ${page + 1}/${pages.length}쪽` : `${page + 1}/${pages.length}`
       if (nav && !detail && !save) hint = `쓸기: 쪽·이전/다음 답 · 두 번: 대화 목록${ai.detail ? ' · 길게: 전체' : ''}`
-      return frame(detail ? `${title} 전체 답` : title, right, pages[page], hint)
+      // 답은 안내줄 없이 본문을 끝까지(9줄). 조작법은 첫 쪽 맨 아래 한 줄에만, 쪽이 9줄을 꽉 채우지 않을 때.
+      const body = page === 0 && pages[page].split('\n').length <= WIDE_PAGE_LINES - 4 ? `${pages[page]}\n\n${hint}` : pages[page]
+      return frameWide(detail ? `${title} 전체 답` : title, right, body)
     }
 
     case 'convs': {
