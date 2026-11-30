@@ -235,6 +235,44 @@ export default function G2App() {
         })
         break
       }
+      case 'loadConvs': {
+        // 안경에서 대화(주제) 고르기: 최근 대화부터, 지금 보던 대화에 커서
+        if (!getToken()) { setData((d) => ({ ...d, convsError: LOGIN_NEEDED })); break }
+        setData((d) => ({ ...d, convs: null, convsError: null }))
+        try {
+          const convs = ((await aiConversationsApi.list()) || []).slice()
+            .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+          setData((d) => ({ ...d, convs }))
+          const curId = pinRef.current?.conversationId ?? dataRef.current.ai?.conversationId
+          const at = convs.findIndex((c) => c.id === curId)
+          if (at > 0 && stateRef.current.screen === 'convs') {
+            const s = { ...stateRef.current, cursor: at }
+            stateRef.current = s
+            setState(s)
+          }
+        } catch (e) {
+          setData((d) => ({ ...d, convsError: errorText(e) }))
+        }
+        break
+      }
+      case 'openConv': {
+        // 고른 대화를 '안경에 띄우기'처럼 열기: 마지막 답부터, 위로 넘기면 이전 답
+        try {
+          const d = await aiConversationsApi.get(fx.id)
+          const turns = d?.turns || []
+          if (!turns.length) { setData((x) => ({ ...x, convsError: '이 대화에는 아직 답이 없어요.' })); break }
+          const last = turns[turns.length - 1]
+          const key = `${fx.id}:${last.id}`
+          // 서버에도 '안경에 띄우기'로 남겨, 다음 확인 때 예전 대화로 되돌아가지 않게(웹에도 같이 표시)
+          pinSeenRef.current = key
+          pinRef.current = { key, conversationId: fx.id, project: d.conversation?.project || '', turns, idx: turns.length - 1, jobAtPin: seenRef.current.id, checkedAt: Date.now() }
+          showPinRef.current?.(0, true)
+          aiConversationsApi.pinToGlasses(fx.id, last.id).catch(() => {})
+        } catch (e) {
+          setData((x) => ({ ...x, convsError: errorText(e) }))
+        }
+        break
+      }
       case 'pinNav': {
         // '안경에 띄우기'로 연 대화에서 이전/다음 답으로 넘기기
         showPinRef.current?.(fx.dir)

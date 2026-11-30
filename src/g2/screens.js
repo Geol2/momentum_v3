@@ -6,7 +6,7 @@
 // 화면 문자에는 ASCII 기호만 씁니다(>, [x], ->). 안경 글꼴에 없는 글자는 경고 없이
 // 사라지기 때문에, ▶ ✓ 같은 특수기호는 '글꼴 테스트'로 확인한 뒤에만 쓰세요.
 import { DECKS } from './decks.js'
-import { SCREEN_W, text, windowAround } from './layout.js'
+import { SCREEN_H, SCREEN_W, text, windowAround } from './layout.js'
 
 const HOME_ITEMS = [
   { key: 'todos', label: '오늘 할 일' },
@@ -48,12 +48,18 @@ function clip(t, n) {
   return v.length > n ? `${v.slice(0, n)}…` : v
 }
 
+// 머리줄·안내줄은 한 줄 높이만, 나머지는 전부 본문(글을 최대한 많이 보이게)
+export const HEADER_H = 28
+export const HINT_H = 28
+const BODY_Y = HEADER_H
+const BODY_H = SCREEN_H - HEADER_H - HINT_H
+
 function frame(title, right, body, hint) {
   return {
     texts: [
-      text('header', 0, 0, SCREEN_W, 36, right ? `${title}   ${right}` : title, { level: 2 }),
-      text('body', 0, 40, SCREEN_W, 210, body),
-      text('hint', 0, 254, SCREEN_W, 34, hint, { level: 2 }),
+      text('header', 0, 0, SCREEN_W, HEADER_H, right ? `${title}   ${right}` : title, { level: 2 }),
+      text('body', 0, BODY_Y, SCREEN_W, BODY_H, body),
+      text('hint', 0, SCREEN_H - HINT_H, SCREEN_W, HINT_H, hint, { level: 2 }),
     ],
     capture: 'body',
   }
@@ -66,14 +72,30 @@ function cursorLines(items, cursor, size, toLine) {
 
 const clamp = (v, max) => Math.max(0, Math.min(max, v))
 
+// 대화 목록 한 줄: Claude Code 대화는 앞에 'C ', 긴 이어서 한 세션 제목은 짧게
+function convTitle(c) {
+  const t = /this session is being continued/i.test(c.title || '') ? '이어서 한 세션' : (c.title || '(제목 없음)')
+  const code = c.externalId && !/^(chat-|claude-ai:)/.test(c.externalId)
+  return `${code ? 'C ' : ''}${t.replace(/\s+/g, ' ')}`
+}
+function shortDate(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
 // ---------- 긴 글 쪽 나누기 ----------
 
 // 미리보기 기준(20px, 본문 폭 564px) 한 줄에 한글 약 28자. 실제 안경 글꼴은 조금 다를 수
 // 있어서 여유를 둡니다. 영문·숫자·기호는 한글의 절반 남짓 폭으로 계산합니다.
 // 한 쪽이 글 상자보다 길면 안경이 스스로 한 줄씩 스크롤해 버려서(앱은 모름), 어떤 쓸기는
 // 한 줄만 움직이고 어떤 쓸기는 쪽이 넘어가 헷갈립니다. 그래서 줄 폭을 넉넉히 좁게 잡습니다.
-const LINE_UNITS = 24
-const PAGE_LINES = 6
+// 본문 232px(20px 글꼴·줄 간격 1.3 → 26px/줄) → 8줄 + 여유. 폭은 564px → 한글 약 28자 중 27자.
+// 실제 안경에서 마지막 줄이 넘쳐 저절로 스크롤되면 이 두 값을 한 칸씩 줄이세요.
+export const LINE_UNITS = 27
+export const PAGE_LINES = 8
 
 function charUnits(ch) {
   return /[\u0000-\u00ff]/.test(ch) ? 0.6 : 1
@@ -109,6 +131,18 @@ function wrapLine(line) {
     units += u
   }
   out.push(cur)
+  return out
+}
+
+// 한 줄 폭(units)에 맞춰 자르기 — 영문은 한글의 0.6칸
+function clipUnits(t, max) {
+  let u = 0
+  let out = ''
+  for (const ch of String(t || '')) {
+    u += charUnits(ch)
+    if (u > max) return `${out}...`
+    out += ch
+  }
   return out
 }
 
@@ -244,7 +278,7 @@ export function render(state, data) {
       const ai = data.ai || {}
       const voice = data.voice || {}
       const mic = !!data.voiceEnabled
-      const hintBack = '두 번 누르기: 뒤로'
+      const hintBack = '두 번: 대화 목록'
       const title = ai.project ? `Claude · ${ai.project}` : 'Claude'
       // 안경 마이크: 누르면 듣기 시작, 다시 누르면 끝 → 받아 적어서 바로 물어봅니다.
       if (voice.status === 'recording') {
@@ -287,12 +321,24 @@ export function render(state, data) {
         if (detail) hint = save ? `${save} · 길게: 요약` : '쓸기: 쪽 넘김 · 길게: 요약'
         else hint = more ? '누르기: 말하기 · 길게: 전체 답' : '누르기: 말하기 · 쓸기: 쪽 넘김'
       } else if (save) hint = `${save}${ai.detail || steps ? (detail ? ' · 길게: 요약' : ' · 길게: 전체 답') : ''}`
-      else if (ai.detail) hint = detail ? '쓸기: 쪽 넘김 · 길게: 요약 · 두 번: 뒤로' : '쓸기: 쪽 넘김 · 길게: 전체 답(코드)'
-      else hint = '쓸기: 쪽 넘김 · 두 번: 뒤로'
+      else if (ai.detail) hint = detail ? '쓸기: 쪽 넘김 · 길게: 요약 · 두 번: 대화 목록' : '쓸기: 쪽 넘김 · 길게: 전체 답(코드)'
+      else hint = '쓸기: 쪽 넘김 · 두 번: 대화 목록'
       const nav = ai.pinNav
       const right = nav ? `답 ${nav.idx + 1}/${nav.total} · ${page + 1}/${pages.length}쪽` : `${page + 1}/${pages.length}`
-      if (nav && !detail && !save) hint = `쓸기: 쪽·이전/다음 답${ai.detail ? ' · 길게: 전체 답' : ''}`
+      if (nav && !detail && !save) hint = `쓸기: 쪽·이전/다음 답 · 두 번: 대화 목록${ai.detail ? ' · 길게: 전체' : ''}`
       return frame(detail ? `${title} 전체 답` : title, right, pages[page], hint)
+    }
+
+    case 'convs': {
+      // 대화(주제) 고르기: 답 화면에서 두 번 누르면 여기로 와요
+      const convs = data.convs
+      const back = '두 번 누르기: 홈'
+      if (data.convsError) return frame('대화 고르기', '', data.convsError, back)
+      if (!convs) return frame('대화 고르기', '', '불러오는 중...', back)
+      if (!convs.length) return frame('대화 고르기', '0개', '대화가 없어요.', back)
+      const cur = clamp(state.cursor ?? 0, convs.length - 1)
+      const body = cursorLines(convs, cur, PAGE_LINES, (c) => `${clipUnits(convTitle(c), LINE_UNITS - 7)}  ${shortDate(c.updatedAt)}`)
+      return frame('대화 고르기', `${cur + 1}/${convs.length}`, body, '쓸기: 이동 · 누르기: 열기 · 두 번: 홈')
     }
 
     case 'cards': {
@@ -359,6 +405,14 @@ export function reduce(state, gesture, data) {
   if (state.screen === 'interp' && gesture === 'double') {
     const back = homeItems(data).findIndex((it) => it.key === 'interp')
     return { state: home(Math.max(0, back)).state, effects: [{ type: 'interpStop' }] }
+  }
+  // Claude 답 화면에서 두 번 누르기 = 대화(주제) 고르기
+  if (state.screen === 'ask' && gesture === 'double' && data.aiEnabled) {
+    return { state: { screen: 'convs', cursor: 0 }, effects: [{ type: 'loadConvs' }] }
+  }
+  if (state.screen === 'convs' && gesture === 'double') {
+    const back = homeItems(data).findIndex((it) => it.key === 'ask')
+    return home(Math.max(0, back))
   }
   if (state.screen !== 'home' && gesture === 'double') {
     const back = homeItems(data).findIndex((it) =>
@@ -474,6 +528,18 @@ export function reduce(state, gesture, data) {
       if (nav && gesture === 'down' && pg >= max && nav.idx < nav.total - 1) return { state, effects: [{ type: 'pinNav', dir: 1 }] }
       if (gesture === 'up') return stay({ ...state, page: clamp(pg - 1, max) })
       if (gesture === 'down') return stay({ ...state, page: clamp(pg + 1, max) })
+      return stay(state)
+    }
+
+    case 'convs': {
+      const convs = data.convs || []
+      if (!convs.length) return stay(state)
+      const max = convs.length - 1
+      const cur = clamp(state.cursor ?? 0, max)
+      if (gesture === 'up') return stay({ ...state, cursor: clamp(cur - 1, max) })
+      if (gesture === 'down') return stay({ ...state, cursor: clamp(cur + 1, max) })
+      // 누르면 그 대화의 마지막 답부터 (위로 넘기면 이전 답)
+      if (gesture === 'tap') return { state, effects: [{ type: 'openConv', id: convs[cur].id }] }
       return stay(state)
     }
 

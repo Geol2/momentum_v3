@@ -1,7 +1,7 @@
 // 안경 화면 로직(screens.js) 필수 동작 테스트 — node --test tests/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildQueue, shuffle, gradeCard, reduce, render, initialState } from '../src/g2/screens.js'
+import { buildQueue, shuffle, gradeCard, reduce, render, initialState, paginate } from '../src/g2/screens.js'
 import { DECKS } from '../src/g2/decks.js'
 
 // 고정된 난수(테스트가 매번 같게)
@@ -164,4 +164,28 @@ test('Claude 묻기: 말하는 중에 이어 묻는 대화를 보여 주고, 취
   assert.equal(r.state.view, undefined)
   const after = JSON.stringify(render(r.state, { ...data, voice: { status: 'idle' } }))
   assert.ok(after.includes('Q. 젠킨스 빌드가 왜 실패해?'))
+})
+
+test('Claude 답에서 두 번 누르면 대화 목록 → 골라서 열기, 목록에서 두 번은 홈', () => {
+  const data = { aiEnabled: true, ai: { status: 'done', question: 'q', answer: 'a', pinNav: { idx: 749, total: 750 } } }
+  const r = reduce({ screen: 'ask', page: 0 }, 'double', data)
+  assert.equal(r.state.screen, 'convs')
+  assert.deepEqual(r.effects, [{ type: 'loadConvs' }])
+  const convs = [
+    { id: 1, title: '[workspace-egov] dWorks', externalId: 'abc-123', updatedAt: new Date().toISOString() },
+    { id: 2, title: '라이나 데모', externalId: 'chat-x', updatedAt: '2026-11-20T00:00:00Z' },
+  ]
+  const shown = JSON.stringify(render(r.state, { ...data, convs }))
+  assert.ok(shown.includes('> C [workspace-egov] dWorks') && shown.includes('라이나 데모') && shown.includes('1/2'))
+  const down = reduce(r.state, 'down', { ...data, convs })
+  assert.deepEqual(reduce(down.state, 'tap', { ...data, convs }).effects, [{ type: 'openConv', id: 2 }])
+  assert.equal(reduce(down.state, 'double', { ...data, convs }).state.screen, 'home')
+})
+
+test('답 한 쪽은 8줄까지, 화면 틀은 576x288 안', () => {
+  const long = Array.from({ length: 20 }, (_, i) => `줄 ${i + 1}`).join('\n')
+  const pages = paginate(long)
+  assert.equal(pages[0].split('\n').length, 8)
+  const page = render({ screen: 'ask', page: 0 }, { aiEnabled: true, ai: { status: 'done', question: '', answer: long } })
+  for (const t of page.texts) assert.ok(t.y + t.h <= 288 && t.x + t.w <= 576)
 })
