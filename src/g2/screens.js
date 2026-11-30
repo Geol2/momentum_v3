@@ -45,7 +45,7 @@ const clampPage = (i, n) => Math.max(0, Math.min(i, n - 1))
 
 function clip(t, n) {
   const v = String(t || '')
-  return v.length > n ? `${v.slice(0, n)}…` : v
+  return v.length > n ? `${v.slice(0, n)}...` : v
 }
 
 // 머리줄·안내줄은 한 줄 높이만, 나머지는 전부 본문(글을 최대한 많이 보이게)
@@ -262,10 +262,10 @@ export function render(state, data) {
         }
         if (pg.kind === 'sum') {
           const body = wait ? '상대 말을 정리하는 중...'
-            : sg.summary?.length ? sg.summary.map((t) => `• ${clip(t, 40)}`).join('\n') : '정리할 요점이 없어요.'
+            : sg.summary?.length ? sg.summary.map((t) => `- ${clip(t, 40)}`).join('\n') : '정리할 요점이 없어요.'
           return frame('상대 요점', wait ? '정리 중' : '통역 멈춤', body, hint)
         }
-        const body = wait ? '대답을 만드는 중...' : `▶ ${sg.english}${sg.korean ? `\n\n뜻: ${sg.korean}` : ''}`
+        const body = wait ? '대답을 만드는 중...' : `> ${sg.english}${sg.korean ? `\n\n뜻: ${sg.korean}` : ''}`
         return frame('추천 대답', wait ? '만드는 중' : '통역 멈춤', body, hint)
       }
       // 기록 보기: 위로 넘기면 지난 통역을 한 쪽에 3개씩(한국어 + 영어 원문)
@@ -284,11 +284,11 @@ export function render(state, data) {
       let body = lines.length ? lines.join('\n') : '상대가 영어로 말하면\n여기에 한국어로 떠요.'
       if (it.status === 'listening' && it.mode === 'live') {
         const w = it.live || ''
-        body += `\n\n▸ ${w ? (w.length > 50 ? `…${w.slice(-50)}` : w) : '(듣는 중)'}`
+        body += `\n\n> ${w ? (w.length > 50 ? `...${w.slice(-50)}` : w) : '(듣는 중)'}`
       } else if (it.status === 'listening') {
         // 소리 크기: 막대 2칸 이상이면 말로 알아듣고 서버로 보내요.
         const m = it.meter || 0
-        body += `\n\n소리 ${'■'.repeat(m)}${'□'.repeat(5 - m)}`
+        body += `\n\n소리 ${'#'.repeat(m)}${'-'.repeat(5 - m)}`
         if (it.missed) body += ` · 못 알아들음 ${it.missed}`
       }
       if (it.lastError) body += `\n\n오류: ${clip(it.lastError, 60)}`
@@ -402,8 +402,8 @@ export function render(state, data) {
           '한글: 가나다라 마바사 아자차카 타파하',
           '자모: ㄱㄴㄷ ㅏㅑㅓ  숫자: 0123456789',
           'ABC abc  !@#$%^&*()[]{}<>?/\\|',
-          '화살표: → ← ↑ ↓   도형: ▶ ● ○ ■ □',
-          '체크: ✓ ✔ ✗   별: ★ ☆   기타: … · ①②',
+          '화살표: → ← ↑ ↓   도형: > ● ○ ■ □',
+          '체크: ✓ ✔ ✗   별: ★ ☆   기타: ... · ①②',
         ].join('\n'),
         '빠진 글자 = 안경 글꼴에 없음 · 두 번: 뒤로',
       )
