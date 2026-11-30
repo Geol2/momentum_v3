@@ -189,3 +189,10 @@ test('답 한 쪽은 8줄까지, 화면 틀은 576x288 안', () => {
   const page = render({ screen: 'ask', page: 0 }, { aiEnabled: true, ai: { status: 'done', question: '', answer: long } })
   for (const t of page.texts) assert.ok(t.y + t.h <= 288 && t.x + t.w <= 576)
 })
+
+test('안경 질문은 붙여 넣은 태그를 지우고 2줄까지만 — 첫 쪽에 답이 보이게', () => {
+  const question = '<pasted_content id="c181">\nbig94@IMG-BAEK MINGW64 /d/05_project/106_LINA\n$ svn switch https://ex.exsoft.co.kr:1712/svn/lina/trunk/lina\nsvn: E155007: is not a working copy\n</pasted_content>'
+  const page = JSON.stringify(render({ screen: 'ask', page: 0 }, { aiEnabled: true, ai: { status: 'done', question, answer: '작업 사본이 아니라서 그래요.' } }))
+  assert.ok(!page.includes('pasted_content'))
+  assert.ok(page.includes('작업 사본이 아니라서 그래요.'))
+})

@@ -74,7 +74,8 @@ const clamp = (v, max) => Math.max(0, Math.min(max, v))
 
 // 대화 목록 한 줄: Claude Code 대화는 앞에 'C ', 긴 이어서 한 세션 제목은 짧게
 function convTitle(c) {
-  const t = /this session is being continued/i.test(c.title || '') ? '이어서 한 세션' : (c.title || '(제목 없음)')
+  const raw = String(c.title || '').replace(/<\/?pasted_content[^>]*>/gi, ' ').trim()
+  const t = /this session is being continued/i.test(raw) ? '이어서 한 세션' : (raw || '(붙여 넣은 내용)')
   const code = c.externalId && !/^(chat-|claude-ai:)/.test(c.externalId)
   return `${code ? 'C ' : ''}${t.replace(/\s+/g, ' ')}`
 }
@@ -153,12 +154,22 @@ export function paginate(text) {
   return pages.length ? pages : ['']
 }
 
+// 안경에 보일 질문: 붙여 넣은 내용 태그(<pasted_content ...>)를 지우고 한 줄로 모아 2줄까지만.
+// 질문이 길면 첫 쪽이 질문으로 다 차서 답이 다음 쪽으로 밀리기 때문이에요.
+export function shortQuestion(q, lines = 2) {
+  const t = String(q || '')
+    .replace(/<\/?pasted_content[^>]*>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return clipUnits(t, LINE_UNITS * lines - 4)
+}
+
 function askPages(state, ai) {
   const steps = ai.steps?.length ? `할 일:\n${ai.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}` : ''
   if (state.view === 'detail' && (ai.detail || steps)) {
     return paginate([ai.detail, steps].filter(Boolean).join('\n\n'))
   }
-  const q = ai.question ? `Q. ${ai.question}\n\n` : ''
+  const q = ai.question ? `Q. ${shortQuestion(ai.question)}\n\n` : ''
   return paginate(`${q}${ai.answer}${steps ? `\n\n${steps}` : ''}`)
 }
 

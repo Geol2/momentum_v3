@@ -94,17 +94,22 @@ function sessionMeta(file, st) {
   const key = `${st.size}:${st.mtimeMs}`
   const c = metaCache.get(file)
   if (c && c.key === key) return c.meta
-  let cwd = '', title = '', firstQ = '', sessionId = path.basename(file, '.jsonl')
+  // 세션 ID는 sync-claude-sessions.mjs 와 같은 규칙(파일 안 마지막 sessionId)으로 알려야 모멘텀 대화(externalId)와 맞아요.
+  // 파일 이름과 안쪽 sessionId 가 다른 세션(이어서 연 세션 등)이 있어서, 이어 묻기(--resume)에는 파일 이름을 따로 씁니다.
+  const fileId = path.basename(file, '.jsonl')
+  let cwd = '', title = '', firstQ = '', sessionId = fileId
   for (const ln of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!ln.trim()) continue
     let e
     try { e = JSON.parse(ln) } catch { continue }
     if (e.type === 'summary' && e.summary) title = e.summary
+    if (e.isSidechain) continue // 서브에이전트 내부 대화는 제외(sync 와 같게)
+    if (e.sessionId) sessionId = e.sessionId
     if (e.cwd && !cwd) cwd = e.cwd
     if (!firstQ && e.type === 'user' && !e.isMeta && typeof e.message?.content === 'string' && !e.message.content.startsWith('<')) firstQ = e.message.content
   }
   const proj = cwd ? path.basename(cwd) : ''
-  const meta = { sessionId, cwd, title: `${proj ? `[${proj}] ` : ''}${(title || firstQ).replace(/\s+/g, ' ').slice(0, 60)}`, updatedAt: new Date(st.mtimeMs).toISOString() }
+  const meta = { sessionId, fileId, cwd, title: `${proj ? `[${proj}] ` : ''}${(title || firstQ).replace(/\s+/g, ' ').slice(0, 60)}`, updatedAt: new Date(st.mtimeMs).toISOString() }
   metaCache.set(file, { key, meta })
   return meta
 }
@@ -134,7 +139,8 @@ function runClaude(job) {
     // 질문은 인자가 아니라 표준 입력으로 넘깁니다(셸이 질문 내용을 해석하지 않도록).
     const argv = ['-p', '--output-format', 'json', '--permission-mode', 'default',
       '--allowedTools', READ_ONLY_TOOLS, '--disallowedTools', BLOCKED_TOOLS, '--strict-mcp-config']
-    if (job.sessionId) argv.push('--resume', job.sessionId)
+    // 모멘텀이 아는 ID(안쪽 sessionId) → 이 PC의 세션 파일 이름으로 바꿔서 이어 엽니다
+    if (job.sessionId) argv.push('--resume', recentSessions().find((s) => s.sessionId === job.sessionId)?.fileId || job.sessionId)
     const env = { ...process.env }
     delete env.ANTHROPIC_API_KEY // 구독 로그인으로 실행
     delete env.MOMENTUM_PASSWORD
