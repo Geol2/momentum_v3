@@ -998,19 +998,21 @@ export function mountUniverseExplorer(container, opts = {}) {
   for (const ev of ['wheel', 'touchstart', 'pointerdown']) neoP.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   const renderNeo = () => {
     const L = neoList();
-    if (!L) { neoP.innerHTML = '<div class="t">지구 근접 소행성</div><p>불러오는 중… (로그인 필요)</p>'; return; }
+    if (!L) { neoP.innerHTML = '<button class="x" data-close aria-label="닫기">×</button><div class="t">지구 근접 소행성</div><p>불러오는 중… (로그인 필요)</p>'; return; }
     const now = Date.now();
     const rows = L.map((it) => `<button data-d="${it.des}" class="${it.des === neoSel ? 'on' : ''} ${it.t < now ? 'past' : ''}">
       <b>${it.name.replace(/^\(|\)$/g, '')}</b>${it.pha ? '<i>잠재적 위험</i>' : ''}
       <span>${whenText(it, now)}</span>
       <span>최소 ${(it.distAu / LD_AU).toFixed(2)} 달 거리 (${Math.round(it.distAu * 149597870.7).toLocaleString('ko-KR')}km) · ${it.vRel.toFixed(1)}km/s · ${sizeText(it)}</span></button>`).join('');
-    neoP.innerHTML = `<div class="t">지구 근접 소행성 · 지난 7일~앞으로 60일</div><p>0.05 AU(달 거리 약 19배) 안으로 오는 것 · 탭하면 궤적 강조</p>${rows || '<p>없음</p>'}<p class="src">자료: NASA/JPL CNEOS · 궤적은 궤도 요소로 계산한 근사</p>`;
+    neoP.innerHTML = `<button class="x" data-close aria-label="닫기">×</button><div class="t">지구 근접 소행성 · 지난 7일~앞으로 60일</div><p>0.05 AU(달 거리 약 19배) 안으로 오는 것 · 탭하면 궤적 강조</p>${rows || '<p>없음</p>'}<p class="src">자료: NASA/JPL CNEOS · 궤적은 궤도 요소로 계산한 근사</p>`;
   };
   btnNeo.addEventListener('click', () => {
     neoP.hidden = !neoP.hidden; btnNeo.classList.toggle('on', !neoP.hidden);
     if (!neoP.hidden) { renderNeo(); loadNeo()?.then(renderNeo); }
   });
+  const closeNeo = () => { neoP.hidden = true; btnNeo.classList.remove('on'); };
   neoP.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) { closeNeo(); return; }
     const b = e.target.closest('button[data-d]'); if (!b) return;
     neoSel = neoSel === b.dataset.d ? null : b.dataset.d; renderNeo();
     const it = neoList()?.find((x) => x.des === neoSel);
@@ -1293,7 +1295,10 @@ export function mountUniverseExplorer(container, opts = {}) {
     btnTilt.hidden = !(earth.gl && earth.setTilt && idx <= 1 && !focus);
     btnNeo.hidden = !(earth.gl && s > 6.3 && s < 11.2 && !focus);
     if (btnNeo.hidden && !neoP.hidden) { neoP.hidden = true; btnNeo.classList.remove('on'); }
-    btnNeo.style.marginBottom = btnTilt.hidden ? '8px' : (btnCity.hidden ? '46px' : '84px');
+    const neoMb = btnTilt.hidden ? 8 : (btnCity.hidden ? 46 : 84);
+    btnNeo.style.marginBottom = `${neoMb}px`;
+    // 목록은 버튼 바로 위에 — 버튼이 위로 올라가면(3D 건물·2D 버튼이 보일 때) 목록이 버튼을 덮어서 닫히지 않던 것
+    neoP.style.bottom = `calc(100% + ${neoMb + 38}px)`;
     btnTilt.style.marginBottom = btnCity.hidden ? '8px' : '46px';
     const fmtCoord = (v, pos, neg) => `${Math.abs(v).toFixed(2)}°${v >= 0 ? pos : neg}`;
     let locLine = '';

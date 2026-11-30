@@ -107,7 +107,8 @@ const CSS = `
 .mu-neobtn[hidden],.mu-neop[hidden]{display:none}
 .mu-neop{position:absolute;right:10px;bottom:calc(100% + 46px);width:min(92vw,360px);max-height:min(60vh,460px);overflow:auto;z-index:8;padding:10px 12px;
   background:rgba(14,8,1,.95);border:1px solid #c98a3a;box-shadow:0 0 16px rgba(255,170,60,.25);font-size:11px;color:#f3e2c0}
-.mu-neop .t{font-weight:800;color:#ffce6e;font-size:12px;margin-bottom:2px}
+.mu-neop .t{font-weight:800;color:#ffce6e;font-size:12px;margin-bottom:2px;padding-right:26px}
+.mu-neop button.x{position:sticky;top:0;float:right;width:24px;height:24px;margin:0 -4px 0 0;padding:0;text-align:center;font-size:15px;line-height:22px;border:1px solid rgba(201,138,58,.6);background:rgba(30,16,2,.9);color:#ffce6e;z-index:1}
 .mu-neop p{margin:4px 0;color:#c9b38a;font-size:10.5px}
 .mu-neop p.src{margin-top:8px;color:#8a7a5a}
 .mu-neop button{display:block;width:100%;text-align:left;margin:5px 0;padding:6px 8px;border:1px solid rgba(201,138,58,.45);background:rgba(40,24,6,.7);color:#f3e2c0;font-family:inherit;font-size:10.5px;cursor:pointer}
