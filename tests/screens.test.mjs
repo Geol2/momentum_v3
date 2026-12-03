@@ -82,11 +82,10 @@ test('홈: Claude 메뉴는 항상 보이고, 못 쓰는 계정은 안내 화면
 
 test('홈: 카드 덱 메뉴로 들어가면 카드 화면', () => {
   const data = { aiEnabled: true, progress: {} }
-  const items = JSON.stringify(render(initialState, data))
-  assert.ok(items.includes('IT 영어 카드'))
   let st = initialState
   // 'IT 영어 카드'까지 내려가서 누르기
-  for (let i = 0; i < 10 && !JSON.stringify(render(st, data)).includes('> IT 영어'); i++) st = reduce(st, 'down', data).state
+  for (let i = 0; i < 20 && !JSON.stringify(render(st, data)).includes('> IT 영어'); i++) st = reduce(st, 'down', data).state
+  assert.ok(JSON.stringify(render(st, data)).includes('> IT 영어 카드'))
   const r = reduce(st, 'tap', data)
   assert.ok(r.state.deckId === 'it-en' || r.state.screen !== 'home')
 })
@@ -205,4 +204,20 @@ test('Claude 묻기: 마이크 켜는 중에 두 번 누르면 목록이 아니�
   assert.deepEqual(r.effects, [{ type: 'micCancel' }])
   // 켜는 중의 누르기는 무시
   assert.deepEqual(reduce({ screen: 'ask' }, 'tap', data).effects, [])
+})
+
+test('통역 (PC 소리): 메뉴로 들어가면 PC 모드, 문장이 없으면 PC에서 켜라는 안내, 두 번이면 그 메뉴로', () => {
+  const data = { aiEnabled: true }
+  let st = initialState
+  for (let i = 0; i < 20 && !JSON.stringify(render(st, data)).includes('> 통역 (PC 소리)'); i++) st = reduce(st, 'down', data).state
+  const r = reduce(st, 'tap', data)
+  assert.equal(r.state.screen, 'interp')
+  assert.equal(r.state.src, 'pc')
+  assert.deepEqual(r.effects, [{ type: 'interpStartPc' }])
+  const page = JSON.stringify(render(r.state, { aiEnabled: true, interp: { status: 'listening', mode: 'live', lines: [], pcActive: false } }))
+  assert.ok(page.includes('PC 소리 통역') && page.includes('PC 기다리는 중'))
+  const back = reduce(r.state, 'double', { aiEnabled: true, interp: {} })
+  assert.equal(back.state.screen, 'home')
+  assert.deepEqual(back.effects, [{ type: 'interpStop' }])
+  assert.ok(JSON.stringify(render(back.state, data)).includes('> 통역 (PC 소리)'))
 })

@@ -12,6 +12,7 @@ const HOME_ITEMS = [
   { key: 'todos', label: '오늘 할 일' },
   { key: 'ask', label: 'Claude에게 묻기' },
   { key: 'interp', label: '통역 (영어→한국어)' },
+  { key: 'pcinterp', label: '통역 (PC 소리)' },
   ...DECKS.map((d) => ({ key: `deck:${d.id}`, label: `${d.name} 카드` })),
   { key: 'memo', label: '메모' },
   { key: 'font', label: '글꼴 테스트' },
@@ -244,7 +245,9 @@ export function render(state, data) {
         return frame('통역', '', '통역을 쓰려면\n폰의 모멘텀 G2 화면에서\n⋯ → Claude API 키 를\n등록해 주세요.', '두 번 누르기: 뒤로')
       }
       const it = data.interp || {}
-      const right = it.status === 'listening' ? (it.mode === 'live' ? '실시간' : it.busy ? '듣는 중 · 옮기는 중' : '듣는 중') : it.status === 'starting' ? '마이크 켜는 중' : ''
+      const pc = state.src === 'pc'
+      const right = pc ? (it.pcActive ? 'PC 소리 · 실시간' : 'PC 기다리는 중')
+        : it.status === 'listening' ? (it.mode === 'live' ? '실시간' : it.busy ? '듣는 중 · 옮기는 중' : '듣는 중') : it.status === 'starting' ? '마이크 켜는 중' : ''
       if (it.status === 'error') return frame('통역', '', it.error || '통역을 시작하지 못했어요.', '두 번 누르기: 뒤로')
       // 추천 대답은 따로 한 화면으로(통역 줄에 덧붙이면 화면이 넘쳐 맨 위로 튀어요)
       // 통역을 멈추면: 전체 말(쪽 넘기기) → 상대 요점 → 추천 대답. 처음엔 요점 쪽부터 보여요.
@@ -281,7 +284,9 @@ export function render(state, data) {
       }
       // 화면 한 장에 들어가게: 최근 번역 2줄(각 46자) + 지금 들리는 말 1줄
       const lines = (it.lines || []).slice(-2).map((l) => `· ${clip(l.korean || l.original, 46)}`)
-      let body = lines.length ? lines.join('\n') : '상대가 영어로 말하면\n여기에 한국어로 떠요.'
+      let body = lines.length ? lines.join('\n')
+        : pc ? 'PC에서 모멘텀 작업 화면을 열고\n⋯ -> PC 소리 통역 을 켜 주세요.\n들리는 영어가 여기에 한국어로 떠요.'
+          : '상대가 영어로 말하면\n여기에 한국어로 떠요.'
       if (it.status === 'listening' && it.mode === 'live') {
         const w = it.live || ''
         body += `\n\n> ${w ? (w.length > 50 ? `...${w.slice(-50)}` : w) : '(듣는 중)'}`
@@ -430,7 +435,7 @@ export function reduce(state, gesture, data) {
     return { state, effects: [{ type: 'interpSuggest' }] }
   }
   if (state.screen === 'interp' && gesture === 'double') {
-    const back = homeItems(data).findIndex((it) => it.key === 'interp')
+    const back = homeItems(data).findIndex((it) => it.key === (state.src === 'pc' ? 'pcinterp' : 'interp'))
     return { state: home(Math.max(0, back)).state, effects: [{ type: 'interpStop' }] }
   }
   // Claude 답 화면에서 두 번 누르기 = 대화(주제) 고르기
@@ -461,6 +466,8 @@ export function reduce(state, gesture, data) {
       if (item.key === 'todos') return { state: { screen: 'todos', cursor: 0 }, effects: [{ type: 'loadTodos' }] }
       if (item.key === 'ask') return stay({ screen: 'ask', page: 0 })
       if (item.key === 'interp') return data.aiEnabled ? { state: { screen: 'interp' }, effects: [{ type: 'interpStart' }] } : stay({ screen: 'interp' })
+      // PC 소리 통역: 안경 마이크 대신 PC 웹이 올리는 문장을 받아 보여 줘요(화면·조작은 통역과 같음)
+      if (item.key === 'pcinterp') return data.aiEnabled ? { state: { screen: 'interp', src: 'pc' }, effects: [{ type: 'interpStartPc' }] } : stay({ screen: 'interp', src: 'pc' })
       if (item.key === 'memo') return { state: { screen: 'memo', idx: 0 }, effects: [{ type: 'loadNotes' }] }
       return stay({ screen: item.key })
     }

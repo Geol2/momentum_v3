@@ -3,7 +3,7 @@
 //  - Even 앱 WebView: 같은 화면을 SDK로 안경에 보내고, 안경 제스처를 받습니다.
 //    (이때 폰 화면에는 이 미리보기가 그대로 보입니다)
 import { createGestureFilter } from './gestures.js'
-import { createSentenceSplitter } from './liveText.js'
+import { openLive } from './liveStream.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Login from '../components/Login.jsx'
 import { aiApi, aiConversationsApi, ApiError, getToken, notesApi, todosApi } from '../lib/api.js'
@@ -32,47 +32,6 @@ function rms16(bytes) {
   let sum = 0
   for (let i = 0; i < n; i++) { const x = v.getInt16(i * 2, true); sum += x * x }
   return Math.sqrt(sum / n)
-}
-// 실시간 통역(Deepgram 스트리밍): 들리는 단어를 바로 보여 주고, 문장이 끝나면 번역해요.
-const LIVE_URL = 'wss://api.deepgram.com/v1/listen?language=en&encoding=linear16&sample_rate=16000&channels=1'
-  + '&interim_results=true&smart_format=true&punctuate=true&endpointing=400&utterance_end_ms=1200'
-function openLive(token, model, { onWords, onSentence, onClose }) {
-  const ws = new WebSocket(`${LIVE_URL}&model=${encodeURIComponent(model || 'nova-3')}`, ['bearer', token])
-  ws.binaryType = 'arraybuffer'
-  const pending = [] // 연결되기 전에 들어온 소리
-  const sp = createSentenceSplitter(30)
-  const emit = (list) => list.forEach(onSentence)
-  ws.onopen = () => { while (pending.length) ws.send(pending.shift()) }
-  ws.onmessage = (ev) => {
-    let m
-    try { m = JSON.parse(ev.data) } catch { return }
-    if (m.type === 'UtteranceEnd') { emit(sp.push('', true)); onWords(''); return }
-    if (m.type !== 'Results') return
-    const text = m.channel?.alternatives?.[0]?.transcript || ''
-    if (m.is_final) {
-      // 확정된 글자만 문장 나누기에 넣어요(온점·물음표에서 끊기, 말이 멈추면 남은 것도)
-      emit(sp.push(text, !!m.speech_final))
-      onWords(sp.pending())
-    } else {
-      onWords(`${sp.pending()} ${text}`.trim())
-    }
-  }
-  ws.onclose = (ev) => { emit(sp.flush()); onClose?.(ev) }
-  return {
-    send(chunk) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(chunk)
-      else if (ws.readyState === WebSocket.CONNECTING) { pending.push(chunk); if (pending.length > 30) pending.shift() }
-    },
-    /** 멈출 때: 끝나지 않은 말을 돌려주고, 이후 오는 결과는 버려요(멈춘 뒤 같은 문장이 또 들어와 중복되던 것). */
-    close() {
-      const rest = sp.pending()
-      ws.onmessage = null
-      ws.onclose = null
-      try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'CloseStream' })) } catch { /* 무시 */ }
-      setTimeout(() => { try { ws.close() } catch { /* 무시 */ } }, 300)
-      return rest
-    },
-  }
 }
 
 // 한 번에 말할 수 있는 길이. 서버 whisper가 CPU로 받아 적으므로 짧을수록 빨라요.
@@ -351,7 +310,7 @@ export default function G2App() {
         }
         const it = interpRef.current
         if (it.on) break
-        Object.assign(it, { on: true, seg: [], segMs: 0, silence: 0, speaking: false, pre: [], queue: [], sending: false, floor: 0, peak: 0, lastLevelAt: 0 })
+        Object.assign(it, { on: true, src: 'mic', seg: [], segMs: 0, silence: 0, speaking: false, pre: [], queue: [], sending: false, floor: 0, peak: 0, lastLevelAt: 0 })
         setData((d) => ({ ...d, interp: { status: 'starting', lines: d.interp?.lines || [], suggestion: null, suggestOpen: false } }))
         // 실시간(Deepgram)을 먼저 시도하고, 안 되면(키 없음·다른 사용자) 조각 방식으로
         const translate = async (sentence) => {
@@ -474,6 +433,7 @@ export default function G2App() {
         const req = aiApi.interpretSuggest(ctx.slice(-60))
         if (it.on) {
           it.on = false
+          clearTimeout(it.pcTimer)
           it.queue = []
           const rest = it.live?.close() // 문장으로 안 끝난 마지막 말도 전체 말에 넣기
           if (rest) it.translate?.(rest)
@@ -496,13 +456,41 @@ export default function G2App() {
         // 다시 듣기 = 새로 시작(지난 말은 지워서 다음에 멈출 때 새 말로만 요점을 찾아요)
         setData((d) => ({ ...d, interp: { ...d.interp, suggestOpen: false, suggesting: false, suggestion: null, lines: [], live: '' } }))
         // 통역 화면으로 돌아가면 다시 듣기
-        if (!interpRef.current.on) runEffectRef.current?.({ type: 'interpStart' })
+        if (!interpRef.current.on) runEffectRef.current?.({ type: interpRef.current.src === 'pc' ? 'interpStartPc' : 'interpStart' })
+        break
+      }
+      case 'interpStartPc': {
+        // PC 소리 통역: 서버에 쌓이는 문장을 1초마다 가져와요(안경 마이크는 쓰지 않음)
+        const it = interpRef.current
+        if (it.on) break
+        Object.assign(it, { on: true, src: 'pc', queue: [] })
+        setData((d) => ({ ...d, interp: { status: 'listening', mode: 'live', lines: [], live: '', suggestion: null, suggestOpen: false, pcActive: false } }))
+        // 들어오기 전 문장은 건너뛰고 지금부터
+        try { it.after = (await aiApi.interpretFeed(1e15)).lastSeq || 0 } catch { it.after = 0 }
+        const tick = async () => {
+          if (!it.on || it.src !== 'pc') return
+          try {
+            const f = await aiApi.interpretFeed(it.after)
+            if (!it.on) return
+            if (f.lines?.length) it.after = f.lines[f.lines.length - 1].seq
+            setData((d) => {
+              const add = (f.lines || []).map((l) => ({ id: l.seq, original: l.original, korean: l.korean }))
+              const same = d.interp?.live === f.live && d.interp?.pcActive === f.active && !add.length
+              return same ? d : { ...d, interp: { ...d.interp, lastError: null, pcActive: !!f.active, live: f.live || '', lines: [...(d.interp?.lines || []), ...add].slice(-300) } }
+            })
+          } catch (e) {
+            setData((d) => ({ ...d, interp: { ...d.interp, lastError: errorText(e) } }))
+          }
+          it.pcTimer = setTimeout(tick, 1000)
+        }
+        tick()
         break
       }
       case 'interpStop': {
         const it = interpRef.current
         if (!it.on) break
         it.on = false
+        clearTimeout(it.pcTimer)
         it.queue = []
         it.live?.close()
         it.live = null

@@ -223,7 +223,11 @@ export const aiApi = {
   },
   // 실시간 통역: Deepgram 임시 토큰(30초, 연결할 때만 씀)과 끝난 문장 번역
   interpretLiveToken: () => apiFetch('/api/ai/interpret/live-token', { method: 'POST' }),
-  interpretTranslate: (text) => apiFetch('/api/ai/interpret/translate', { method: 'POST', body: JSON.stringify({ text }) }),
+  interpretTranslate: (text, feed = false) => apiFetch('/api/ai/interpret/translate', { method: 'POST', body: JSON.stringify({ text, feed }) }),
+  // PC 소리 통역 중계: PC가 지금 들리는 말을 올리고, 안경이 쌓인 문장을 가져가요.
+  interpretFeedLive: (text) => apiFetch('/api/ai/interpret/feed/live', { method: 'POST', body: JSON.stringify({ text }) }),
+  interpretFeedStop: () => apiFetch('/api/ai/interpret/feed/stop', { method: 'POST' }),
+  interpretFeed: (after) => apiFetch(`/api/ai/interpret/feed?after=${encodeURIComponent(after || 0)}`),
   interpretSuggest: (lines) => apiFetch('/api/ai/interpret/suggest', { method: 'POST', body: JSON.stringify({ lines }) }),
   transcribe: (pcm, rate = 16000) => {
     const form = new FormData()

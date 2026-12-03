@@ -10,6 +10,7 @@ import Markdown, { MARKDOWN_CSS } from './Markdown.jsx'
 import { isInEvenApp } from './bridge.js'
 import ChangePassword from '../components/ChangePassword.jsx'
 import DeleteAccount from '../components/DeleteAccount.jsx'
+import PcAudioInterp from './PcAudioInterp.jsx'
 import DeviceTokens from '../components/DeviceTokens.jsx'
 import ApiKey from '../components/ApiKey.jsx'
 // 작은 SVG라 번들에 바로 들어가요(안경 앱 패키지에도 따로 파일 없이 보임)
@@ -149,6 +150,7 @@ export default function Workspace({
   const [showOlder, setShowOlder] = useState({}) // 묶음별 '이전 세션' 펼침
   const [pwOpen, setPwOpen] = useState(false)
   const [delOpen, setDelOpen] = useState(false)
+  const [pcAudio, setPcAudio] = useState(false)
   const [devOpen, setDevOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   const [pcAgents, setPcAgents] = useState([])
@@ -418,6 +420,7 @@ export default function Workspace({
                   onClick={() => { setMoreMenu(false); importRef.current?.click() }}>Claude 대화 가져오기</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); exportAll() }}>전체 대화 내보내기</button>
                 {isOwner && <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setManaging(true) }}>프로젝트 관리</button>}
+                {isOwner && <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setPcAudio(true) }}>PC 소리 통역 (안경에 표시)</button>}
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setKeyOpen(true) }}>Claude API 키</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setDevOpen(true) }}>기기 연결 (PC·파이)</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setPwOpen(true) }}>비밀번호 바꾸기</button>
@@ -434,6 +437,7 @@ export default function Workspace({
       </div>
       {pwOpen && <ChangePassword onClose={() => setPwOpen(false)} />}
       {delOpen && <DeleteAccount onClose={() => setDelOpen(false)} />}
+      {pcAudio && <PcAudioInterp onClose={() => setPcAudio(false)} />}
       {devOpen && <DeviceTokens onClose={() => setDevOpen(false)} />}
       {keyOpen && <ApiKey onClose={() => setKeyOpen(false)} onSaved={() => setKeyTick((n) => n + 1)} />}
       <input ref={importRef} type="file" accept=".zip,.json,.jsonl" multiple hidden onChange={(e) => { importFiles(e.target.files); e.target.value = '' }} />
