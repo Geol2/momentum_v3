@@ -803,12 +803,12 @@ export default function G2App() {
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => {
     if (auth.status !== 'authenticated') {
-      setData((d) => ({ ...d, aiEnabled: false, voiceEnabled: false }))
+      setData((d) => ({ ...d, aiEnabled: false, voiceEnabled: false, owner: false }))
       return
     }
     let cancelled = false
     aiApi.status()
-      .then((r) => { if (!cancelled) setData((d) => ({ ...d, aiEnabled: !!r?.enabled, voiceEnabled: !!r?.voice })) })
+      .then((r) => { if (!cancelled) setData((d) => ({ ...d, aiEnabled: !!r?.enabled, voiceEnabled: !!r?.voice, owner: !!r?.owner })) })
       .catch(() => { if (!cancelled) setData((d) => ({ ...d, aiEnabled: false, voiceEnabled: false })) })
     return () => { cancelled = true }
   }, [auth.status, statusTick])

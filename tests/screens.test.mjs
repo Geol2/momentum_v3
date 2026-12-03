@@ -91,7 +91,7 @@ test('홈: 카드 덱 메뉴로 들어가면 카드 화면', () => {
 })
 
 test('통역: 들어가면 마이크 켜기, 누르면 대답 추천, 두 번 누르면 마이크 끄고 홈', () => {
-  const data = { aiEnabled: true }
+  const data = { aiEnabled: true, owner: true }
   let st = reduce(initialState, 'down', data).state // Claude에게 묻기
   st = reduce(st, 'down', data).state // 통역
   let r = reduce(st, 'tap', data)
@@ -207,7 +207,7 @@ test('Claude 묻기: 마이크 켜는 중에 두 번 누르면 목록이 아니�
 })
 
 test('통역 (PC 소리): 메뉴로 들어가면 PC 모드, 문장이 없으면 PC에서 켜라는 안내, 두 번이면 그 메뉴로', () => {
-  const data = { aiEnabled: true }
+  const data = { aiEnabled: true, owner: true }
   let st = initialState
   for (let i = 0; i < 20 && !JSON.stringify(render(st, data)).includes('> 통역 (PC 소리)'); i++) st = reduce(st, 'down', data).state
   const r = reduce(st, 'tap', data)
@@ -216,8 +216,15 @@ test('통역 (PC 소리): 메뉴로 들어가면 PC 모드, 문장이 없으면 
   assert.deepEqual(r.effects, [{ type: 'interpStartPc' }])
   const page = JSON.stringify(render(r.state, { aiEnabled: true, interp: { status: 'listening', mode: 'live', lines: [], pcActive: false } }))
   assert.ok(page.includes('PC 소리 통역') && page.includes('PC 기다리는 중'))
-  const back = reduce(r.state, 'double', { aiEnabled: true, interp: {} })
+  const back = reduce(r.state, 'double', { aiEnabled: true, owner: true, interp: {} })
   assert.equal(back.state.screen, 'home')
   assert.deepEqual(back.effects, [{ type: 'interpStop' }])
   assert.ok(JSON.stringify(render(back.state, data)).includes('> 통역 (PC 소리)'))
+})
+
+test('통역 메뉴는 서버 주인에게만 보인다', () => {
+  const others = JSON.stringify(render(initialState, { aiEnabled: true }))
+  assert.ok(!others.includes('통역') && others.includes('Claude에게 묻기'))
+  const mine = JSON.stringify(render(initialState, { aiEnabled: true, owner: true }))
+  assert.ok(mine.includes('통역 (영어'))
 })

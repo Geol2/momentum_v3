@@ -19,8 +19,10 @@ const HOME_ITEMS = [
 ]
 
 // Claude 메뉴는 항상 보여요. 쓸 수 없는 계정(서버 주인도 아니고 내 API 키도 없음)은 들어가면 등록 방법을 안내합니다.
-function homeItems() {
-  return HOME_ITEMS
+// 통역 두 메뉴는 서버 주인 전용(실시간 인식 비용이 주인 계정으로 나가서) — 다른 사용자에게는 숨겨요.
+const OWNER_ONLY = new Set(['interp', 'pcinterp'])
+function homeItems(data = {}) {
+  return data.owner ? HOME_ITEMS : HOME_ITEMS.filter((it) => !OWNER_ONLY.has(it.key))
 }
 
 const SESSION_SIZE = 20
