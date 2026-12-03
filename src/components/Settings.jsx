@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import ChangePassword from './ChangePassword.jsx'
+import DeleteAccount from './DeleteAccount.jsx'
 import { BACKGROUNDS } from '../lib/data.js'
 import { pushApi } from '../lib/api.js'
 import { disablePush, enablePush, isSubscribed, isIOS, isStandalone, pushBlockedReason, pushSupported } from '../lib/push.js'
@@ -7,6 +8,7 @@ import { disablePush, enablePush, isSubscribed, isIOS, isStandalone, pushBlocked
 // Gear button + settings popover (name, clock format, seconds, temp unit, quote, 알림).
 export default function Settings({ settings, onChange, user, onLogout, currentBackground }) {
   const [pwOpen, setPwOpen] = useState(false)
+  const [delOpen, setDelOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const set = (patch) => onChange({ ...settings, ...patch })
 
@@ -131,6 +133,11 @@ export default function Settings({ settings, onChange, user, onLogout, currentBa
                 color: 'rgba(255,150,150,0.9)', fontSize: 12, fontFamily: "'Noto Sans KR', sans-serif",
               }}
             >로그아웃</button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: 11, fontFamily: "'Noto Sans KR', sans-serif" }}>
+              <a href="/privacy.html" target="_blank" rel="noopener" style={{ color: 'rgba(255,255,255,0.5)' }}>개인정보처리방침</a>
+              <button type="button" onClick={() => setDelOpen(true)} style={{ background: 'none', border: 0, padding: 0, color: 'rgba(255,140,140,0.65)', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit' }}>회원 탈퇴</button>
+            </div>
+            {delOpen && <DeleteAccount onClose={() => setDelOpen(false)} />}
           </div>
         </div>
       )}

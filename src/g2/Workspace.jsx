@@ -9,6 +9,7 @@ import { aiApi, aiConversationsApi, ApiError, notesApi, pcApi, todosApi } from '
 import Markdown, { MARKDOWN_CSS } from './Markdown.jsx'
 import { isInEvenApp } from './bridge.js'
 import ChangePassword from '../components/ChangePassword.jsx'
+import DeleteAccount from '../components/DeleteAccount.jsx'
 import DeviceTokens from '../components/DeviceTokens.jsx'
 import ApiKey from '../components/ApiKey.jsx'
 // 작은 SVG라 번들에 바로 들어가요(안경 앱 패키지에도 따로 파일 없이 보임)
@@ -147,6 +148,7 @@ export default function Workspace({
   const [showAll, setShowAll] = useState(false)
   const [showOlder, setShowOlder] = useState({}) // 묶음별 '이전 세션' 펼침
   const [pwOpen, setPwOpen] = useState(false)
+  const [delOpen, setDelOpen] = useState(false)
   const [devOpen, setDevOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   const [pcAgents, setPcAgents] = useState([])
@@ -419,6 +421,8 @@ export default function Workspace({
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setKeyOpen(true) }}>Claude API 키</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setDevOpen(true) }}>기기 연결 (PC·파이)</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setPwOpen(true) }}>비밀번호 바꾸기</button>
+                <a role="menuitem" href="/privacy.html" target="_blank" rel="noopener" onClick={() => setMoreMenu(false)}>개인정보처리방침</a>
+                <button type="button" role="menuitem" onClick={() => { setMoreMenu(false); setDelOpen(true) }}>회원 탈퇴</button>
                 <div className="ws-menu-sep" aria-hidden="true" />
                 {user?.email && <div className="ws-menu-who" title={user.email}>{user.name ? `${user.name} · ` : ''}{user.email}</div>}
                 <button type="button" role="menuitem" className="ws-menu-danger"
@@ -429,6 +433,7 @@ export default function Workspace({
         </div>
       </div>
       {pwOpen && <ChangePassword onClose={() => setPwOpen(false)} />}
+      {delOpen && <DeleteAccount onClose={() => setDelOpen(false)} />}
       {devOpen && <DeviceTokens onClose={() => setDevOpen(false)} />}
       {keyOpen && <ApiKey onClose={() => setKeyOpen(false)} onSaved={() => setKeyTick((n) => n + 1)} />}
       <input ref={importRef} type="file" accept=".zip,.json,.jsonl" multiple hidden onChange={(e) => { importFiles(e.target.files); e.target.value = '' }} />
@@ -1049,8 +1054,8 @@ const CSS = MARKDOWN_CSS + `
 .ws-more { position:relative; }
 .ws-menu-scrim { position:fixed; inset:0; background:none; border:0; z-index:30; cursor:default; }
 .ws-menu-pop { position:absolute; right:0; top:44px; z-index:31; min-width:190px; padding:6px; background:#151a22; border:1px solid #2a3140; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.5); display:flex; flex-direction:column; }
-.ws-menu-pop button { text-align:left; background:none; border:0; color:var(--text); font-size:13px; padding:8px 10px; border-radius:6px; cursor:pointer; }
-.ws-menu-pop button:hover { background:#1f2530; }
+.ws-menu-pop button, .ws-menu-pop a[role=menuitem] { text-align:left; background:none; border:0; color:var(--text); font-size:13px; padding:8px 10px; border-radius:6px; cursor:pointer; text-decoration:none; display:block; }
+.ws-menu-pop button:hover, .ws-menu-pop a[role=menuitem]:hover { background:#1f2530; }
 .ws-menu-sep { height:1px; background:#262c36; margin:6px 4px; }
 .ws-menu-who { padding:4px 10px 6px; font-size:11.5px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ws-menu-pop button.ws-menu-danger { color:#ff9a9a; }

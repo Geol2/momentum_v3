@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인정보처리방침 · 달빛 서랍(Momentum)</title>
+<meta name="robots" content="index,follow">
+<link rel="icon" href="/favicon.svg">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0d14; color: #d9dce3; font: 15px/1.75 'Noto Sans KR', system-ui, -apple-system, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 24px; margin: 0 0 4px; color: #f4f5f7; }
+  .meta { color: #8b93a3; font-size: 13px; margin-bottom: 28px; }
+  h2 { font-size: 17px; margin: 32px 0 8px; color: #ffce6e; }
+  p, li { color: #c3c8d2; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 14px; }
+  th, td { border: 1px solid #262c36; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #141824; color: #e8e8ea; font-weight: 600; }
+  a { color: #8ec5ff; }
+  .note { font-size: 13px; color: #8b93a3; }
+</style>
+</head>
+<body>
+<main>
+<h1>개인정보처리방침</h1>
+<div class="meta">달빛 서랍(Momentum) · momentum.geol2.com · 시행일 2026년 12월 3일</div>
+
+<p>달빛 서랍(이하 "서비스")은 개인이 운영하는 할 일·일기·메모 서비스입니다. 서비스는 이용자의 개인정보를 소중히 다루며, 「개인정보 보호법」에 따라 어떤 정보를 왜 받고, 어디에 보내고, 언제 지우는지 아래와 같이 알려 드립니다.</p>
+
+<h2>1. 받는 정보와 쓰는 곳</h2>
+<table>
+  <tr><th>구분</th><th>항목</th><th>쓰는 곳</th></tr>
+  <tr><td>가입할 때(필수)</td><td>이메일 주소, 이름, 비밀번호</td><td>본인 확인, 로그인, 가입 인증 메일 발송. 비밀번호는 복원할 수 없는 방식(BCrypt)으로만 저장합니다.</td></tr>
+  <tr><td>이용하면서 직접 입력한 것</td><td>일기와 기분, 할 일(시간·장소 포함), 메모, 습관 기록, 화면 설정, 음악 목록(YouTube 링크)</td><td>기기 간 동기화와 화면 표시</td></tr>
+  <tr><td>AI 기능을 쓸 때</td><td>질문, 첨부한 사진, AI 답, 대화 기록, 직접 등록한 Anthropic API 키</td><td>AI 답변 생성과 대화 보관. API 키는 암호화해서 저장하고 화면에는 끝 몇 글자만 보여 줍니다. 사진은 답을 만드는 데만 쓰고 저장하지 않습니다.</td></tr>
+  <tr><td>음성 기능을 쓸 때</td><td>음성(말로 묻기, 통역)</td><td>글자로 받아 적는 데만 쓰고 음성 자체는 저장하지 않습니다. 받아 적은 글자는 대화 기록에 남을 수 있습니다.</td></tr>
+  <tr><td>알림을 켤 때</td><td>브라우저 푸시 구독 정보</td><td>약속·습관 알림 보내기</td></tr>
+  <tr><td>회의록 녹음·PDF 번역을 쓸 때</td><td>녹음 파일, PDF에서 뽑은 글자</td><td>운영자의 자동화 도구로 전달해 정리·번역. 서비스 서버에는 보관하지 않습니다. PDF 파일 자체는 이용자 기기 밖으로 나가지 않습니다.</td></tr>
+  <tr><td>기기 연결을 쓸 때</td><td>연결한 기기 이름, 기기용 토큰 정보</td><td>PC·라즈베리파이 같은 기기가 비밀번호 없이 연결되도록</td></tr>
+  <tr><td>자동으로 생기는 것</td><td>접속 IP, 접속 시각, 오류 기록</td><td>보안과 장애 확인</td></tr>
+</table>
+<p class="note">서비스는 광고에 개인정보를 쓰지 않고, 개인정보를 팔거나 다른 목적으로 넘기지 않습니다.</p>
+
+<h2>2. 처리를 맡기는 곳(국외 이전 포함)</h2>
+<p>아래 업체에는 기능에 필요한 범위에서만, 해당 기능을 쓸 때 정보가 전달됩니다. 모두 인터넷(암호화된 연결)으로 전달됩니다.</p>
+<table>
+  <tr><th>업체(나라)</th><th>전달되는 정보</th><th>목적</th></tr>
+  <tr><td>Cloudflare, Inc.(미국)</td><td>접속 정보, 주고받는 데이터</td><td>사이트 연결·보안(네트워크 경유)</td></tr>
+  <tr><td>Anthropic, PBC(미국)</td><td>AI 질문·사진·대화 맥락, 번역할 글</td><td>AI 답변·번역·통역 문장 번역</td></tr>
+  <tr><td>Deepgram, Inc.(미국)</td><td>음성</td><td>일부 음성 기능의 받아 적기</td></tr>
+  <tr><td>Google LLC(미국)</td><td>이메일 주소</td><td>가입 인증 메일 발송(Gmail)</td></tr>
+</table>
+<p>이 밖에 날씨(wttr.in), 음악(YouTube), 지도·위성 사진 같은 일부 화면은 <b>이용자 브라우저가 직접</b> 해당 사이트에 요청하므로, 그 사이트에 이용자의 접속 IP가 전달될 수 있습니다. 스마트 안경 앱은 Even Realities의 앱 안에서 실행됩니다.</p>
+
+<h2>3. 보관 기간과 지우기</h2>
+<ul>
+  <li>개인정보는 <b>회원 탈퇴 때까지</b> 보관하고, 탈퇴하면 <b>바로 지웁니다</b>(일기·할 일·메모·습관·설정·AI 대화·API 키·연결 기기 모두).</li>
+  <li>가입 인증 코드는 짧은 시간(기본 10분)만 쓰고, 코드 자체는 복원할 수 없는 형태로만 저장합니다.</li>
+  <li>접속·오류 기록은 보안과 장애 확인에 필요한 기간만 보관합니다.</li>
+</ul>
+
+<h2>4. 이용자의 권리</h2>
+<ul>
+  <li>언제든 자신의 정보를 보고, 고치고, 지울 수 있습니다(각 화면에서 바로).</li>
+  <li><b>회원 탈퇴</b>: 메인 화면 설정 → 계정 → "회원 탈퇴", 또는 작업 화면 ⋯ 메뉴 → "회원 탈퇴".</li>
+  <li>그 밖의 요청(열람·정정·삭제·처리 정지)은 아래 연락처로 보내 주시면 지체 없이 처리합니다.</li>
+</ul>
+
+<h2>5. 안전하게 지키는 방법</h2>
+<ul>
+  <li>모든 연결은 HTTPS로 암호화합니다.</li>
+  <li>비밀번호와 인증 코드는 복원할 수 없는 방식으로, 등록한 API 키는 암호화해서 저장합니다.</li>
+  <li>비밀번호를 바꾸면 그 전에 로그인한 모든 기기가 로그아웃됩니다.</li>
+  <li>각 이용자는 자기 데이터만 볼 수 있도록 서버가 계정별로 나눠서 처리합니다.</li>
+</ul>
+
+<h2>6. 만 14세 미만</h2>
+<p>서비스는 만 14세 미만 아동의 가입을 받지 않습니다.</p>
+
+<h2>7. 쿠키와 브라우저 저장소</h2>
+<p>로그인 상태와 화면 설정을 기억하기 위해 브라우저 저장소(localStorage)를 씁니다. 광고·추적용 쿠키는 쓰지 않습니다.</p>
+
+<h2>8. 개인정보 보호책임자 · 문의</h2>
+<p>운영자(개인) · 이메일 <a href="mailto:big9401@gmail.com">big9401@gmail.com</a></p>
+<p class="note">개인정보 침해 신고·상담: 개인정보침해신고센터(privacy.kisa.or.kr, 국번 없이 118), 개인정보분쟁조정위원회(www.kopico.go.kr, 1833-6972)</p>
+
+<h2>9. 바뀔 때</h2>
+<p>이 방침이 바뀌면 시행 7일 전부터 이 페이지에 알립니다. 이용자에게 불리하게 바뀌는 경우에는 30일 전에 알립니다.</p>
+
+<p class="note"><a href="/">← 달빛 서랍으로</a></p>
+</main>
+</body>
+</html>

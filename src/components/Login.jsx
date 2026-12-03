@@ -494,6 +494,9 @@ export default function Login({ onLogin, onSignup, onRequestCode, onForgotPasswo
               </div>
             ))}
           </div>
+          <div style={{ textAlign: 'center', marginTop: 14 }}>
+            <a href="/privacy.html" target="_blank" rel="noopener" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.42)' }}>개인정보처리방침</a>
+          </div>
         </form>
       </div>
     </>
