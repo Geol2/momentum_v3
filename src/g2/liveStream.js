@@ -3,10 +3,11 @@
 import { createSentenceSplitter } from './liveText.js'
 
 // 실시간 통역(Deepgram 스트리밍): 들리는 단어를 바로 보여 주고, 문장이 끝나면 번역해요.
-const LIVE_URL = 'wss://api.deepgram.com/v1/listen?language=en&encoding=linear16&sample_rate=16000&channels=1'
+const LIVE_URL = 'wss://api.deepgram.com/v1/listen?language=en&encoding=linear16&channels=1'
   + '&interim_results=true&smart_format=true&punctuate=true&endpointing=400&utterance_end_ms=1200'
-export function openLive(token, model, { onWords, onSentence, onClose }) {
-  const ws = new WebSocket(`${LIVE_URL}&model=${encodeURIComponent(model || 'nova-3')}`, ['bearer', token])
+// sampleRate: 보내는 16bit PCM의 샘플레이트(안경 마이크 16000, PC 브라우저는 보통 48000)
+export function openLive(token, model, { onWords, onSentence, onClose, onError, sampleRate = 16000 }) {
+  const ws = new WebSocket(`${LIVE_URL}&sample_rate=${sampleRate}&model=${encodeURIComponent(model || 'nova-3')}`, ['bearer', token])
   ws.binaryType = 'arraybuffer'
   const pending = [] // 연결되기 전에 들어온 소리
   const sp = createSentenceSplitter(30)
@@ -26,6 +27,7 @@ export function openLive(token, model, { onWords, onSentence, onClose }) {
       onWords(`${sp.pending()} ${text}`.trim())
     }
   }
+  ws.onerror = () => onError?.('실시간 인식 서버에 연결하지 못했어요.')
   ws.onclose = (ev) => { emit(sp.flush()); onClose?.(ev) }
   return {
     send(chunk) {
