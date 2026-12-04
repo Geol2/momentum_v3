@@ -215,20 +215,22 @@ export const aiApi = {
   resetConversation: () => apiFetch('/api/ai/conversation/reset', { method: 'POST' }),
   // 안경 마이크 음성(PCM 16bit 모노) → 텍스트. 서버의 whisper가 받아 적습니다. { text }
   // 통역 모드: 영어 음성 조각 → { original, korean } / 최근 들은 말 → 추천 대답 { english, korean }
-  interpretChunk: (pcm, rate = 16000) => {
+  // session: 통역 기록을 저장할 세션(통역을 시작할 때 만든 값) — 서버가 [통역] 대화에 한 줄씩 남겨요
+  interpretChunk: (pcm, rate = 16000, session) => {
     const form = new FormData()
     form.append('audio', new Blob([pcm], { type: 'application/octet-stream' }), 'audio.pcm')
     form.append('rate', String(rate))
+    if (session) form.append('session', session)
     return apiFetch('/api/ai/interpret/chunk', { method: 'POST', body: form })
   },
   // 실시간 통역: Deepgram 임시 토큰(30초, 연결할 때만 씀)과 끝난 문장 번역
   interpretLiveToken: () => apiFetch('/api/ai/interpret/live-token', { method: 'POST' }),
-  interpretTranslate: (text, feed = false) => apiFetch('/api/ai/interpret/translate', { method: 'POST', body: JSON.stringify({ text, feed }) }),
+  interpretTranslate: (text, feed = false, session, source = 'mic') => apiFetch('/api/ai/interpret/translate', { method: 'POST', body: JSON.stringify({ text, feed, session, source }) }),
   // PC 소리 통역 중계: PC가 지금 들리는 말을 올리고, 안경이 쌓인 문장을 가져가요.
-  interpretFeedLive: (text, level) => apiFetch('/api/ai/interpret/feed/live', { method: 'POST', body: JSON.stringify({ text, level }) }),
+  interpretFeedLive: (text, level, session) => apiFetch('/api/ai/interpret/feed/live', { method: 'POST', body: JSON.stringify({ text, level, session }) }),
   interpretFeedStop: () => apiFetch('/api/ai/interpret/feed/stop', { method: 'POST' }),
   interpretFeed: (after) => apiFetch(`/api/ai/interpret/feed?after=${encodeURIComponent(after || 0)}`),
-  interpretSuggest: (lines) => apiFetch('/api/ai/interpret/suggest', { method: 'POST', body: JSON.stringify({ lines }) }),
+  interpretSuggest: (lines, session, source = 'mic') => apiFetch('/api/ai/interpret/suggest', { method: 'POST', body: JSON.stringify({ lines, session, source }) }),
   transcribe: (pcm, rate = 16000) => {
     const form = new FormData()
     form.append('audio', new Blob([pcm], { type: 'application/octet-stream' }), 'audio.pcm')
@@ -295,4 +297,11 @@ export const searchApi = {
     if (types && types.length) p.set('types', types.join(','))
     return apiFetch(`/api/search?${p.toString()}`)
   },
+}
+
+/** 통역 기록용 세션 값(시작 시각 + 무작위) */
+export function newInterpretSession() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${Math.random().toString(36).slice(2, 6)}`
 }

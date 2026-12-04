@@ -2,7 +2,7 @@
 // 문장이 끝나면 번역해서 서버에 올려요. 안경의 '통역 (PC 소리)' 화면이 1초마다 가져가 보여 줍니다.
 // 이어폰을 써도 돼요(소리를 스피커가 아니라 브라우저에서 바로 가져오므로).
 import { useEffect, useRef, useState } from 'react'
-import { aiApi } from '../lib/api.js'
+import { aiApi, newInterpretSession } from '../lib/api.js'
 import { openLive } from './liveStream.js'
 
 function errText(e) {
@@ -50,7 +50,7 @@ export default function PcAudioInterp({ onClose }) {
   const start = async () => {
     if (run.current) return
     setError(''); setStatus('starting')
-    const r = { on: true, liveAt: 0, liveTimer: null }
+    const r = { on: true, liveAt: 0, liveTimer: null, session: newInterpretSession() } // 시작할 때마다 새 통역 기록
     run.current = r
     // 오디오 처리는 누른 순간에 만들어야 브라우저가 막지 않아요(공유 창을 고르는 동안 시간이 지나도)
     const ctx = new AudioContext()
@@ -77,7 +77,7 @@ export default function PcAudioInterp({ onClose }) {
         // 지금 들리는 말은 0.7초에 한 번만 서버로(안경이 1초마다 가져감)
         clearTimeout(r.liveTimer)
         r.words = w
-        const go = () => { r.liveAt = Date.now(); aiApi.interpretFeedLive(w, r.level || 0).catch(() => {}) }
+        const go = () => { r.liveAt = Date.now(); aiApi.interpretFeedLive(w, r.level || 0, r.session).catch(() => {}) }
         if (Date.now() - r.liveAt >= 700) go()
         else r.liveTimer = setTimeout(go, 700 - (Date.now() - r.liveAt))
       }
@@ -85,7 +85,7 @@ export default function PcAudioInterp({ onClose }) {
         const id = Date.now() + Math.random()
         setLines((ls) => [...ls, { id, original: sentence, korean: '' }].slice(-200))
         try {
-          const t = await aiApi.interpretTranslate(sentence, true)
+          const t = await aiApi.interpretTranslate(sentence, true, r.session, 'pc')
           setLines((ls) => ls.map((l) => (l.id === id ? { ...l, korean: t?.korean || '' } : l)))
         } catch (e) {
           setError(errText(e))
@@ -134,9 +134,9 @@ export default function PcAudioInterp({ onClose }) {
         r.peak = 0
         setLevel(r.level)
         // 글자가 없어도 2초마다 '연결됨 + 소리 크기'를 안경에 알림
-        if (++beat % 4 === 0 && Date.now() - r.liveAt > 1500) aiApi.interpretFeedLive(r.words || '', r.level).catch(() => {})
+        if (++beat % 4 === 0 && Date.now() - r.liveAt > 1500) aiApi.interpretFeedLive(r.words || '', r.level, r.session).catch(() => {})
       }, 500)
-      aiApi.interpretFeedLive('', 0).catch(() => {})
+      aiApi.interpretFeedLive('', 0, r.session).catch(() => {})
       setStatus('on')
     } catch (e) {
       run.current = null

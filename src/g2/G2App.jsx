@@ -7,7 +7,7 @@ import { openLive } from './liveStream.js'
 import { createTripTracker } from './motion.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Login from '../components/Login.jsx'
-import { aiApi, aiConversationsApi, ApiError, getToken, notesApi, todosApi } from '../lib/api.js'
+import { aiApi, aiConversationsApi, ApiError, getToken, notesApi, todosApi , newInterpretSession } from '../lib/api.js'
 import { dateKey } from '../lib/dates.js'
 import { useAuth } from '../lib/useAuth.js'
 import { connectGlasses, isInEvenApp } from './bridge.js'
@@ -313,7 +313,7 @@ export default function G2App() {
         }
         const it = interpRef.current
         if (it.on) break
-        Object.assign(it, { on: true, src: 'mic', seg: [], segMs: 0, silence: 0, speaking: false, pre: [], queue: [], sending: false, floor: 0, peak: 0, lastLevelAt: 0 })
+        Object.assign(it, { on: true, src: 'mic', session: newInterpretSession(), seg: [], segMs: 0, silence: 0, speaking: false, pre: [], queue: [], sending: false, floor: 0, peak: 0, lastLevelAt: 0 })
         setData((d) => ({ ...d, interp: { status: 'starting', lines: d.interp?.lines || [], suggestion: null, suggestOpen: false } }))
         // 실시간(Deepgram)을 먼저 시도하고, 안 되면(키 없음·다른 사용자) 조각 방식으로
         const translate = async (sentence) => {
@@ -321,7 +321,7 @@ export default function G2App() {
           setData((d) => ({ ...d, interp: { ...d.interp, lines: [...(d.interp?.lines || []), { id, original: sentence, korean: '' }].slice(-300) } }))
           followLatestRef.current?.()
           try {
-            const r = await aiApi.interpretTranslate(sentence)
+            const r = await aiApi.interpretTranslate(sentence, false, it.session, 'mic')
             setData((d) => ({ ...d, interp: { ...d.interp, lastError: null, lines: (d.interp?.lines || []).map((l) => (l.id === id ? { ...l, korean: r?.korean || '' } : l)) } }))
           } catch (e) {
             setData((d) => ({ ...d, interp: { ...d.interp, lastError: errorText(e) } }))
@@ -362,7 +362,7 @@ export default function G2App() {
           setData((d) => ({ ...d, interp: { ...d.interp, busy: true } }))
           const pcm = it.queue.shift()
           try {
-            const r = await aiApi.interpretChunk(pcm, MIC_RATE)
+            const r = await aiApi.interpretChunk(pcm, MIC_RATE, it.session)
             if (r?.original) {
               setData((d) => ({ ...d, interp: { ...d.interp, lastError: null, lines: [...(d.interp?.lines || []), r].slice(-300) } }))
               followLatestRef.current?.()
@@ -435,7 +435,7 @@ export default function G2App() {
         }
         setData((d) => ({ ...d, interp: { ...d.interp, suggestOpen: true, suggesting: true, suggestion: null } }))
         // 추천 요청을 먼저 보내고(기다리지 않음), 그동안 통역을 멈춰요. 마이크 끄기를 기다렸다 보내면 느려요.
-        const req = aiApi.interpretSuggest(ctx.slice(-60))
+        const req = aiApi.interpretSuggest(ctx.slice(-60), it.src === 'pc' ? it.pcSession : it.session, it.src === 'pc' ? 'pc' : 'mic')
         if (it.on) {
           it.on = false
           clearTimeout(it.pcTimer)
@@ -503,6 +503,7 @@ export default function G2App() {
           try {
             const f = await aiApi.interpretFeed(it.after)
             if (!it.on) return
+            if (f.session) it.pcSession = f.session
             if (f.lines?.length) { it.after = f.lines[f.lines.length - 1].seq; followLatestRef.current?.() }
             setData((d) => {
               const add = (f.lines || []).map((l) => ({ id: l.seq, original: l.original, korean: l.korean }))
