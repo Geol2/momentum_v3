@@ -649,15 +649,19 @@ export default function G2App() {
     const key = pin ? `${pin.conversationId}:${pin.turnId}` : null
     if (!pin) { pinRef.current = null; pinSeenRef.current = null; return }
     if (key !== pinSeenRef.current) {
-      pinSeenRef.current = key
+      const before = pinSeenRef.current
       try {
         const d = await aiConversationsApi.get(pin.conversationId)
         const turns = d?.turns || []
         if (!turns.length) return
         const at = turns.findIndex((x) => x.id === pin.turnId)
+        // 앱을 막 열었을 때(처음 확인)는 홈 메뉴를 그대로 두고 답만 준비해요 — 'Claude에게 묻기'를 열면 보여요.
+        // 쓰는 중에 폰·PC에서 새로 고른 답이면 그 답으로 넘어가요.
+        const firstLook = before === undefined // 앱을 연 뒤 첫 확인
+        pinSeenRef.current = key
         pinRef.current = { key, conversationId: pin.conversationId, project: d.conversation?.project || '', turns, idx: at >= 0 ? at : turns.length - 1, jobAtPin: seenRef.current.id }
-        showPin(0, true)
-      } catch { pinSeenRef.current = undefined }
+        showPin(0, !firstLook)
+      } catch { pinSeenRef.current = before }
       return
     }
     // 고른 대화에 새 답이 붙었으면(PC Claude Code에서 이어 물은 답 등) 보고 있던 답과 상관없이 최신 답으로 넘어갑니다.
