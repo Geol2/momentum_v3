@@ -19,6 +19,14 @@ export default function PcAudioInterp({ onClose }) {
   const [lines, setLines] = useState([])
   const [live, setLive] = useState('')
   const run = useRef(null)
+  const listRef = useRef(null)
+  const stick = useRef(true) // 맨 아래를 보고 있으면 새 문장이 와도 계속 맨 아래로
+
+  // 새 문장·들리는 말이 오면 맨 아래로(위로 올려 지난 문장을 보는 중이면 그대로)
+  useEffect(() => {
+    const el = listRef.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [lines, live])
 
   const stop = async () => {
     const r = run.current
@@ -129,7 +137,11 @@ export default function PcAudioInterp({ onClose }) {
         <span style={S.sub}>{on ? '듣는 중 · 안경에 표시 중' : status === 'starting' ? '시작하는 중...' : '꺼짐'}</span>
         <button type="button" style={S.x} onClick={() => { stop(); onClose() }} aria-label="닫기">×</button>
       </div>
-      <div style={S.list}>
+      <div
+        style={S.list}
+        ref={listRef}
+        onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}
+      >
         {!lines.length && !live && (
           <p style={S.help}>
             유튜브·회의 같은 <b>PC에서 나오는 영어</b>를 한국어로 옮겨 안경에 띄워요.<br />

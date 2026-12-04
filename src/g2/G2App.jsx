@@ -129,6 +129,7 @@ export default function G2App() {
   // 녹음 중인 소리 조각들
   const interpRef = useRef({ on: false })
   // 목록에서 대화를 연 시각(직후의 실수 누르기로 마이크가 켜지지 않게)
+  const followLatestRef = useRef(null)
   const openedAtRef = useRef(0)
   const micRef = useRef({ chunks: [], bytes: 0, timer: null })
   const [glasses, setGlasses] = useState(null)
@@ -316,6 +317,7 @@ export default function G2App() {
         const translate = async (sentence) => {
           const id = Date.now() + Math.random()
           setData((d) => ({ ...d, interp: { ...d.interp, lines: [...(d.interp?.lines || []), { id, original: sentence, korean: '' }].slice(-300) } }))
+          followLatestRef.current?.()
           try {
             const r = await aiApi.interpretTranslate(sentence)
             setData((d) => ({ ...d, interp: { ...d.interp, lastError: null, lines: (d.interp?.lines || []).map((l) => (l.id === id ? { ...l, korean: r?.korean || '' } : l)) } }))
@@ -361,6 +363,7 @@ export default function G2App() {
             const r = await aiApi.interpretChunk(pcm, MIC_RATE)
             if (r?.original) {
               setData((d) => ({ ...d, interp: { ...d.interp, lastError: null, lines: [...(d.interp?.lines || []), r].slice(-300) } }))
+              followLatestRef.current?.()
             } else {
               setData((d) => ({ ...d, interp: { ...d.interp, lastError: null, missed: (d.interp?.missed || 0) + 1 } }))
             }
@@ -472,7 +475,7 @@ export default function G2App() {
           try {
             const f = await aiApi.interpretFeed(it.after)
             if (!it.on) return
-            if (f.lines?.length) it.after = f.lines[f.lines.length - 1].seq
+            if (f.lines?.length) { it.after = f.lines[f.lines.length - 1].seq; followLatestRef.current?.() }
             setData((d) => {
               const add = (f.lines || []).map((l) => ({ id: l.seq, original: l.original, korean: l.korean }))
               const same = d.interp?.live === f.live && d.interp?.pcActive === f.active && !add.length
@@ -545,7 +548,19 @@ export default function G2App() {
   const runEffectRef = useRef(runEffect)
   runEffectRef.current = runEffect
 
+  // 통역 중 새 문장이 오면, 기록 화면(위로 넘긴 상태)에 10초 넘게 손대지 않았을 때 실시간 화면(맨 아래)으로
+  const lastGestureAtRef = useRef(0)
+  const followLatest = useCallback(() => {
+    const s = stateRef.current
+    if (s.screen !== 'interp' || !s.hist || Date.now() - lastGestureAtRef.current < 10000) return
+    const next = { ...s, hist: 0 }
+    stateRef.current = next
+    setState(next)
+  }, [])
+  followLatestRef.current = followLatest
+
   const handleGesture = useCallback((gesture) => {
+    lastGestureAtRef.current = Date.now()
     setLastGesture(gesture)
     const { state: next, effects } = reduce(stateRef.current, gesture, dataRef.current)
     stateRef.current = next
