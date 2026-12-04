@@ -466,7 +466,7 @@ export default function G2App() {
         Object.assign(it, { on: true, src: 'pc', queue: [] })
         setData((d) => ({ ...d, interp: { status: 'listening', mode: 'live', lines: [], live: '', suggestion: null, suggestOpen: false, pcActive: false } }))
         // 들어오기 전 문장은 건너뛰고 지금부터
-        try { it.after = (await aiApi.interpretFeed(1e15)).lastSeq || 0 } catch { it.after = 0 }
+        try { it.after = (await aiApi.interpretFeed(0)).lastSeq || 0 } catch { it.after = 0 }
         const tick = async () => {
           if (!it.on || it.src !== 'pc') return
           try {
