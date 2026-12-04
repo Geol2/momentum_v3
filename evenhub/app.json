@@ -2,7 +2,7 @@
   "package_id": "com.geol2.momentum",
   "edition": "202601",
   "name": "달빛 서랍",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -17,6 +17,10 @@
     {
       "name": "g2-microphone",
       "desc": "Claude에게 묻기에서 말한 질문을 받아 적기 위해 안경 마이크를 씁니다. 누르면 켜지고 다시 누르면 꺼지며(최대 60초), 운영자 계정의 통역 기능은 통역 화면에 있는 동안만 켜집니다. 음성은 받아 적는 데만 쓰고 저장하지 않습니다."
+    },
+    {
+      "name": "location",
+      "desc": "'속도 · 이동 거리' 화면에서 지금 이동 속도와 이동한 거리를 보여 주기 위해 휴대폰 위치를 씁니다. 그 화면에 있는 동안만 켜지고, 위치는 서버로 보내거나 저장하지 않습니다."
     }
   ],
   "supported_languages": [

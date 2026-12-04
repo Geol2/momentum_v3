@@ -110,7 +110,23 @@ export async function connectGlasses() {
     await bridge.audioControl(false)
   }
 
-  return { show, onGesture, close, startMic, stopMic }
+  // 휴대폰 위치(GPS). 1초마다 위치가 오고, 속도(m/s)·방향(도)도 같이 올 수 있어요.
+  let offLoc = null
+  async function startLocation(onLocation) {
+    offLoc?.()
+    offLoc = bridge.onAppLocationChanged((loc) => onLocation(loc))
+    const ok = await bridge.startAppLocationUpdates({ accuracy: 'high', intervalMs: 1000, distanceFilter: 0 })
+    if (!ok) { offLoc?.(); offLoc = null; throw new Error('위치를 켜지 못했어요. 폰에서 Even 앱 위치 권한을 확인해 주세요.') }
+    // 처음 한 번은 바로 받아 화면을 채워요
+    bridge.getAppLocation({ accuracy: 'high', timeoutMs: 5000 }).then((loc) => { if (loc) onLocation(loc) }).catch(() => {})
+  }
+  async function stopLocation() {
+    offLoc?.()
+    offLoc = null
+    await bridge.stopAppLocationUpdates().catch(() => {})
+  }
+
+  return { show, onGesture, close, startMic, stopMic, startLocation, stopLocation }
 }
 
 // 글자(content)와 밝기(textColor) 말고 모두 같으면 같은 배치입니다.

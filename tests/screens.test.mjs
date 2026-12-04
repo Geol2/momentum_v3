@@ -132,9 +132,11 @@ test('통역 화면: 최근 번역 2줄, 추천 대답은 따로 한 화면, 키
   assert.deepEqual(again.effects, [{ type: 'interpSuggest' }])
   assert.ok(JSON.stringify(render({ screen: 'interp' }, { aiEnabled: false })).includes('API 키'))
   // 키 없는 계정은 들어가도 마이크를 켜지 않음
-  let st = reduce(initialState, 'down', { aiEnabled: false }).state
-  st = reduce(st, 'down', { aiEnabled: false }).state
-  assert.deepEqual(reduce(st, 'tap', { aiEnabled: false }).effects, [])
+  const noKey = { aiEnabled: false, owner: true }
+  let st = reduce(initialState, 'down', noKey).state
+  st = reduce(st, 'down', noKey).state
+  assert.ok(JSON.stringify(render(st, noKey)).includes('> 통역 (영어'))
+  assert.deepEqual(reduce(st, 'tap', noKey).effects, [])
 })
 
 test('통역 기록: 위로 넘기면 지난 통역을 3개씩, 아래로 끝까지 오면 실시간', () => {
@@ -235,4 +237,20 @@ test('통역 (PC 소리): PC가 연결되면 글자가 없어도 연결·소리 
   assert.ok(quiet.includes('PC 연결 · 소리 -----') && quiet.includes('소리가 없어요'))
   const loud = JSON.stringify(render(st, { aiEnabled: true, owner: true, interp: { status: 'listening', mode: 'live', lines: [], pcActive: true, pcLevel: 3 } }))
   assert.ok(loud.includes('소리 ###--') && loud.includes('소리 들어오는 중'))
+})
+
+test('속도 화면: 메뉴로 들어가면 위치 켜기, 위치 전엔 찾는 중, 누르면 처음부터, 두 번이면 끄고 홈', () => {
+  const data = { aiEnabled: true }
+  let st = initialState
+  for (let i = 0; i < 20 && !JSON.stringify(render(st, data)).includes('> 속도 · 이동 거리'); i++) st = reduce(st, 'down', data).state
+  const r = reduce(st, 'tap', data)
+  assert.equal(r.state.screen, 'speed')
+  assert.deepEqual(r.effects, [{ type: 'speedStart' }])
+  assert.ok(JSON.stringify(render(r.state, { motion: { hasFix: false } })).includes('위치 찾는 중'))
+  const page = JSON.stringify(render(r.state, { motion: { hasFix: true, speedKmh: 4.8, activity: '걷는 중', heading: '북동', distanceKm: 2.3, elapsedMs: 32 * 60000, avgKmh: 4.3, maxKmh: 6.1 } }))
+  assert.ok(page.includes('4.8 km/h') && page.includes('걷는 중 · 북동쪽') && page.includes('2.30 km') && page.includes('32분'))
+  assert.deepEqual(reduce(r.state, 'tap', data).effects, [{ type: 'speedReset' }])
+  const back = reduce(r.state, 'double', data)
+  assert.equal(back.state.screen, 'home')
+  assert.deepEqual(back.effects, [{ type: 'speedStop' }])
 })

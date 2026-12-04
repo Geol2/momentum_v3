@@ -13,6 +13,7 @@ const HOME_ITEMS = [
   { key: 'ask', label: 'Claude에게 묻기' },
   { key: 'interp', label: '통역 (영어→한국어)' },
   { key: 'pcinterp', label: '통역 (PC 소리)' },
+  { key: 'speed', label: '속도 · 이동 거리' },
   ...DECKS.map((d) => ({ key: `deck:${d.id}`, label: `${d.name} 카드` })),
   { key: 'memo', label: '메모' },
   { key: 'font', label: '글꼴 테스트' },
@@ -242,6 +243,22 @@ export function render(state, data) {
       return frame('오늘 할 일', `${done}/${todos.length} 완료`, body, '누르기: 완료 표시 · 두 번: 뒤로')
     }
 
+    case 'speed': {
+      const m = data.motion || {}
+      if (m.error) return frame('속도', '', `${m.error}`, '두 번: 끝')
+      if (!m.hasFix) return frame('속도', '위치 찾는 중', '휴대폰 GPS로 위치를 찾고 있어요...\n밖이나 창가에서 더 빨리 잡혀요.', '두 번: 끝')
+      const mins = Math.floor((m.elapsedMs || 0) / 60000)
+      const time = mins >= 60 ? `${Math.floor(mins / 60)}시간 ${mins % 60}분` : `${mins}분`
+      const body = [
+        `${(m.speedKmh || 0).toFixed(1)} km/h`,
+        `${m.activity}${m.heading ? ` · ${m.heading}쪽` : ''}`,
+        '',
+        `이동  ${(m.distanceKm || 0).toFixed(2)} km`,
+        `시간  ${time}`,
+        `평균  ${(m.avgKmh || 0).toFixed(1)} km/h  ·  최고 ${(m.maxKmh || 0).toFixed(1)}`,
+      ].join('\n')
+      return frame('속도', 'GPS', body, '누르기: 처음부터 · 두 번: 끝')
+    }
     case 'interp': {
       if (!data.aiEnabled) {
         return frame('통역', '', '통역을 쓰려면\n폰의 모멘텀 G2 화면에서\n⋯ → Claude API 키 를\n등록해 주세요.', '두 번 누르기: 뒤로')
@@ -435,6 +452,14 @@ export function reduce(state, gesture, data) {
     return { state: { ...state, page: 0, view: undefined }, effects: [{ type: 'micCancel' }] }
   }
   // 통역: 두 번 누르면 마이크를 끄고 홈으로
+  if (state.screen === 'speed') {
+    if (gesture === 'double') {
+      const back = homeItems(data).findIndex((it) => it.key === 'speed')
+      return { state: { screen: 'home', cursor: Math.max(0, back) }, effects: [{ type: 'speedStop' }] }
+    }
+    if (gesture === 'tap') return { state, effects: [{ type: 'speedReset' }] }
+    return stay(state)
+  }
   if (state.screen === 'interp' && gesture === 'double' && data.interp?.suggestOpen) {
     return { state, effects: [{ type: 'interpSuggest' }] }
   }
@@ -470,6 +495,7 @@ export function reduce(state, gesture, data) {
       if (item.key === 'todos') return { state: { screen: 'todos', cursor: 0 }, effects: [{ type: 'loadTodos' }] }
       if (item.key === 'ask') return stay({ screen: 'ask', page: 0 })
       if (item.key === 'interp') return data.aiEnabled ? { state: { screen: 'interp' }, effects: [{ type: 'interpStart' }] } : stay({ screen: 'interp' })
+      if (item.key === 'speed') return { state: { screen: 'speed' }, effects: [{ type: 'speedStart' }] }
       // PC 소리 통역: 안경 마이크 대신 PC 웹이 올리는 문장을 받아 보여 줘요(화면·조작은 통역과 같음)
       if (item.key === 'pcinterp') return data.aiEnabled ? { state: { screen: 'interp', src: 'pc' }, effects: [{ type: 'interpStartPc' }] } : stay({ screen: 'interp', src: 'pc' })
       if (item.key === 'memo') return { state: { screen: 'memo', idx: 0 }, effects: [{ type: 'loadNotes' }] }

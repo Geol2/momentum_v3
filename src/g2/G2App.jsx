@@ -4,6 +4,7 @@
 //    (이때 폰 화면에는 이 미리보기가 그대로 보입니다)
 import { createGestureFilter } from './gestures.js'
 import { openLive } from './liveStream.js'
+import { createTripTracker } from './motion.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Login from '../components/Login.jsx'
 import { aiApi, aiConversationsApi, ApiError, getToken, notesApi, todosApi } from '../lib/api.js'
@@ -129,6 +130,7 @@ export default function G2App() {
   // 녹음 중인 소리 조각들
   const interpRef = useRef({ on: false })
   // 목록에서 대화를 연 시각(직후의 실수 누르기로 마이크가 켜지지 않게)
+  const tripRef = useRef(null) // 속도 화면의 이동 기록
   const followLatestRef = useRef(null)
   const openedAtRef = useRef(0)
   const micRef = useRef({ chunks: [], bytes: 0, timer: null })
@@ -460,6 +462,32 @@ export default function G2App() {
         setData((d) => ({ ...d, interp: { ...d.interp, suggestOpen: false, suggesting: false, suggestion: null, lines: [], live: '' } }))
         // 통역 화면으로 돌아가면 다시 듣기
         if (!interpRef.current.on) runEffectRef.current?.({ type: interpRef.current.src === 'pc' ? 'interpStartPc' : 'interpStart' })
+        break
+      }
+      case 'speedStart': {
+        // 휴대폰 GPS로 속도·이동 거리(안경 화면은 1초에 한 번만 바뀌어요)
+        const tr = (tripRef.current = createTripTracker())
+        setData((d) => ({ ...d, motion: tr.snapshot() }))
+        const g = glassesRef.current
+        if (!g?.startLocation) { setData((d) => ({ ...d, motion: { error: '안경 앱(Even 앱)에서만 위치를 쓸 수 있어요.' } })); break }
+        try {
+          await g.startLocation((loc) => {
+            if (tripRef.current !== tr) return
+            setData((d) => ({ ...d, motion: tr.push(loc, Date.now()) }))
+          })
+        } catch (e) {
+          setData((d) => ({ ...d, motion: { error: e?.message || '위치를 켜지 못했어요.\n폰 설정에서 Even 앱의 위치 권한을\n켜 주세요(앱을 쓰는 동안 허용).' } }))
+        }
+        break
+      }
+      case 'speedReset': {
+        tripRef.current?.reset()
+        setData((d) => ({ ...d, motion: { ...(tripRef.current?.snapshot() || {}), hasFix: !!d.motion?.hasFix } }))
+        break
+      }
+      case 'speedStop': {
+        tripRef.current = null
+        await glassesRef.current?.stopLocation?.().catch(() => {})
         break
       }
       case 'interpStartPc': {
