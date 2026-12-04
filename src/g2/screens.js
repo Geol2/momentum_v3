@@ -248,7 +248,8 @@ export function render(state, data) {
       }
       const it = data.interp || {}
       const pc = state.src === 'pc'
-      const right = pc ? (it.pcActive ? 'PC 소리 · 실시간' : 'PC 기다리는 중')
+      const bars = (n) => `${'#'.repeat(n)}${'-'.repeat(5 - n)}`
+      const right = pc ? (it.pcActive ? `PC 연결 · 소리 ${bars(it.pcLevel || 0)}` : 'PC 기다리는 중')
         : it.status === 'listening' ? (it.mode === 'live' ? '실시간' : it.busy ? '듣는 중 · 옮기는 중' : '듣는 중') : it.status === 'starting' ? '마이크 켜는 중' : ''
       if (it.status === 'error') return frame('통역', '', it.error || '통역을 시작하지 못했어요.', '두 번 누르기: 뒤로')
       // 추천 대답은 따로 한 화면으로(통역 줄에 덧붙이면 화면이 넘쳐 맨 위로 튀어요)
@@ -287,7 +288,8 @@ export function render(state, data) {
       // 화면 한 장에 들어가게: 최근 번역 2줄(각 46자) + 지금 들리는 말 1줄
       const lines = (it.lines || []).slice(-2).map((l) => `· ${clip(l.korean || l.original, 46)}`)
       let body = lines.length ? lines.join('\n')
-        : pc ? 'PC에서 모멘텀 작업 화면을 열고\n⋯ -> PC 소리 통역 을 켜 주세요.\n들리는 영어가 여기에 한국어로 떠요.'
+        : pc && it.pcActive ? ((it.pcLevel || 0) > 0 ? 'PC 연결됨 · 소리 들어오는 중\n영어 문장이 들리면 여기에 떠요.' : 'PC 연결됨 · 소리가 없어요\nPC에서 영상이 재생 중인지,\n탭 오디오 공유를 켰는지 확인해요.')
+          : pc ? 'PC에서 모멘텀 작업 화면을 열고\n... -> PC 소리 통역 을 켜 주세요.\n들리는 영어가 여기에 한국어로 떠요.'
           : '상대가 영어로 말하면\n여기에 한국어로 떠요.'
       if (it.status === 'listening' && it.mode === 'live') {
         const w = it.live || ''

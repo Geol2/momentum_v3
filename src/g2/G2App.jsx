@@ -478,8 +478,8 @@ export default function G2App() {
             if (f.lines?.length) { it.after = f.lines[f.lines.length - 1].seq; followLatestRef.current?.() }
             setData((d) => {
               const add = (f.lines || []).map((l) => ({ id: l.seq, original: l.original, korean: l.korean }))
-              const same = d.interp?.live === f.live && d.interp?.pcActive === f.active && !add.length
-              return same ? d : { ...d, interp: { ...d.interp, lastError: null, pcActive: !!f.active, live: f.live || '', lines: [...(d.interp?.lines || []), ...add].slice(-300) } }
+              const same = d.interp?.live === f.live && d.interp?.pcActive === f.active && d.interp?.pcLevel === (f.level || 0) && !add.length
+              return same ? d : { ...d, interp: { ...d.interp, lastError: null, pcActive: !!f.active, pcLevel: f.level || 0, live: f.live || '', lines: [...(d.interp?.lines || []), ...add].slice(-300) } }
             })
           } catch (e) {
             setData((d) => ({ ...d, interp: { ...d.interp, lastError: errorText(e) } }))

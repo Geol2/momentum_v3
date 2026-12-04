@@ -76,7 +76,8 @@ export default function PcAudioInterp({ onClose }) {
       const sendLive = (w) => {
         // 지금 들리는 말은 0.7초에 한 번만 서버로(안경이 1초마다 가져감)
         clearTimeout(r.liveTimer)
-        const go = () => { r.liveAt = Date.now(); aiApi.interpretFeedLive(w).catch(() => {}) }
+        r.words = w
+        const go = () => { r.liveAt = Date.now(); aiApi.interpretFeedLive(w, r.level || 0).catch(() => {}) }
         if (Date.now() - r.liveAt >= 700) go()
         else r.liveTimer = setTimeout(go, 700 - (Date.now() - r.liveAt))
       }
@@ -127,7 +128,15 @@ export default function PcAudioInterp({ onClose }) {
       src.connect(proc)
       proc.connect(ctx.destination) // 출력은 무음(처리를 돌리기 위한 연결)
       Object.assign(r, { src, proc })
-      r.levelTimer = setInterval(() => { setLevel(Math.min(5, Math.round((r.peak || 0) * 12))); r.peak = 0 }, 500)
+      let beat = 0
+      r.levelTimer = setInterval(() => {
+        r.level = Math.min(5, Math.round((r.peak || 0) * 12))
+        r.peak = 0
+        setLevel(r.level)
+        // 글자가 없어도 2초마다 '연결됨 + 소리 크기'를 안경에 알림
+        if (++beat % 4 === 0 && Date.now() - r.liveAt > 1500) aiApi.interpretFeedLive(r.words || '', r.level).catch(() => {})
+      }, 500)
+      aiApi.interpretFeedLive('', 0).catch(() => {})
       setStatus('on')
     } catch (e) {
       run.current = null

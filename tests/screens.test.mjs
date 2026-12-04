@@ -228,3 +228,11 @@ test('통역 메뉴는 서버 주인에게만 보인다', () => {
   const mine = JSON.stringify(render(initialState, { aiEnabled: true, owner: true }))
   assert.ok(mine.includes('통역 (영어'))
 })
+
+test('통역 (PC 소리): PC가 연결되면 글자가 없어도 연결·소리 크기를 보여 준다', () => {
+  const st = { screen: 'interp', src: 'pc' }
+  const quiet = JSON.stringify(render(st, { aiEnabled: true, owner: true, interp: { status: 'listening', mode: 'live', lines: [], pcActive: true, pcLevel: 0 } }))
+  assert.ok(quiet.includes('PC 연결 · 소리 -----') && quiet.includes('소리가 없어요'))
+  const loud = JSON.stringify(render(st, { aiEnabled: true, owner: true, interp: { status: 'listening', mode: 'live', lines: [], pcActive: true, pcLevel: 3 } }))
+  assert.ok(loud.includes('소리 ###--') && loud.includes('소리 들어오는 중'))
+})

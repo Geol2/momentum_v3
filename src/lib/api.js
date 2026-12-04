@@ -225,7 +225,7 @@ export const aiApi = {
   interpretLiveToken: () => apiFetch('/api/ai/interpret/live-token', { method: 'POST' }),
   interpretTranslate: (text, feed = false) => apiFetch('/api/ai/interpret/translate', { method: 'POST', body: JSON.stringify({ text, feed }) }),
   // PC 소리 통역 중계: PC가 지금 들리는 말을 올리고, 안경이 쌓인 문장을 가져가요.
-  interpretFeedLive: (text) => apiFetch('/api/ai/interpret/feed/live', { method: 'POST', body: JSON.stringify({ text }) }),
+  interpretFeedLive: (text, level) => apiFetch('/api/ai/interpret/feed/live', { method: 'POST', body: JSON.stringify({ text, level }) }),
   interpretFeedStop: () => apiFetch('/api/ai/interpret/feed/stop', { method: 'POST' }),
   interpretFeed: (after) => apiFetch(`/api/ai/interpret/feed?after=${encodeURIComponent(after || 0)}`),
   interpretSuggest: (lines) => apiFetch('/api/ai/interpret/suggest', { method: 'POST', body: JSON.stringify({ lines }) }),
