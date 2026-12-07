@@ -69,6 +69,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     <button class="mu-3d mu-find" aria-label="천체 찾기" title="이름으로 천체 찾기">찾기</button>
     <div class="mu-findbox mu-frame" hidden><input type="search" placeholder="천체 이름 (예: 트라피스트, 시리우스, M87)" autocomplete="off"><div class="mu-findlist"></div></div>
     <button class="mu-3d mu-sky" hidden aria-label="밤하늘 모드" title="내 위치에서 지금 올려다본 하늘">SKY</button>
+    <button class="mu-3d mu-multi" hidden aria-label="멀티버스" title="관측 가능한 우주 너머 — 실제 물리 가설로 가 보는 다른 우주들">MULTI</button>
     <div class="mu-photo mu-frame" hidden><img alt=""><span></span></div>
     <button class="mu-warp" hidden>▶▶ 광속 이동</button>
     <button class="mu-3d mu-snd" aria-label="소리 켜기" title="우주 소리 (펄서·플라스마·블랙홀)">♪</button>
@@ -970,7 +971,7 @@ export function mountUniverseExplorer(container, opts = {}) {
   const menuBtn = document.createElement('button');
   menuBtn.className = 'mu-menu'; menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', '메뉴 열기');
   const tools = document.createElement('div'); tools.className = 'mu-tools';
-  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-more', 'Gaia 별'], ['.mu-trip', '탐사선 여행'], ['.mu-plan', '비행 계획'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
+  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-multi', '멀티버스'], ['.mu-more', 'Gaia 별'], ['.mu-trip', '탐사선 여행'], ['.mu-plan', '비행 계획'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
   for (const [sel, lab] of TOOL_LABEL) { const b = root.querySelector(sel); if (!b) continue; b.dataset.label = lab; tools.appendChild(b); }
   root.querySelector('.mu-close').after(menuBtn, tools);
   const setMenu = (open) => { tools.classList.toggle('open', open); menuBtn.classList.toggle('on', open); menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기'); if (open) menuBtn.classList.remove('ping'); };
@@ -1064,6 +1065,21 @@ export function mountUniverseExplorer(container, opts = {}) {
         onClose: () => { skyView = null; if (!destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
     } catch (e) { skyView = null; toast('밤하늘 모드를 열 수 없어요'); }
   });
+  // 멀티버스(관측 가능한 우주 너머 · 블랙홀 속 아기 우주) — 필요할 때만 불러옴
+  let mvView = null;
+  const btnMulti = $('.mu-multi');
+  async function openMV(gate) {
+    if (mvView) return;
+    mvView = 'loading';
+    try {
+      const { openMultiverse } = await import('./multiverse.js');
+      if (destroyed) return;
+      const paused = !g3;
+      if (paused) cancelAnimationFrame(raf);
+      mvView = openMultiverse(root, { gate, sound, onClose: () => { mvView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
+    } catch (e) { mvView = null; console.error('multiverse', e); toast('멀티버스를 열 수 없어요'); }
+  }
+  btnMulti.addEventListener('click', () => openMV('horizon'));
   // 블랙홀 체험
   let bhView = null;
   // 가까이 보기(행성계 3D · 인공위성 생김새)
@@ -1097,7 +1113,10 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (destroyed) return;
       const paused = !g3; // 3D가 열려 있으면 2D는 이미 멈춤
       if (paused) cancelAnimationFrame(raf);
-      bhView = openBlackHole(root, { target, sound, onClose: () => { bhView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
+      bhView = openBlackHole(root, { target, sound,
+        // 특이점까지 떨어진 뒤 '아기 우주로' — 블랙홀 체험을 닫고 멀티버스(스몰린 가설)로
+        onBeyond: () => { const v = bhView; bhView = null; v?.destroy?.(); openMV('bh'); },
+        onClose: () => { bhView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
     } catch (e) { bhView = null; toast('블랙홀 체험을 열 수 없어요'); }
   }
   const bhTarget = (name) => (/궁수자리 A/.test(name) ? 'sgra' : /백조자리 X-1|V404|GRS|A0620/.test(name) ? 'cygx1' : /가이아/.test(name) ? 'gaiabh3' : /M87/.test(name) ? 'm87'
@@ -1286,6 +1305,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     btnSky.hidden = s > 12.5;
     btnTrip.hidden = s < 10.5 || s > 17.5;
     btnMore.hidden = s < 16.5 || s > 21.8;
+    btnMulti.hidden = s < 26.6; // 관측 가능한 우주 끝까지 나왔을 때만
     let idx = 0;
     for (let i = 0; i < LEVELS.length; i++) if (s >= LEVELS[i].at) idx = i;
     // 지구에서 멀리 벗어나 있으면 지구·달 단계 설명 대신 태양계 단계로
@@ -2410,6 +2430,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     destroyed = true;
     if (g3 && g3 !== 'loading') g3.destroy();
     if (bhView && bhView !== 'loading') bhView.destroy();
+    if (mvView && mvView !== 'loading') mvView.destroy();
     if (skyView && skyView !== 'loading') skyView.destroy();
     if (tripView && tripView !== 'loading') tripView.destroy();
     warping?.cancel();

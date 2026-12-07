@@ -140,7 +140,7 @@ const CSS = `
 .bh-note{flex-basis:100%;text-align:center;font-size:10.5px;color:var(--gd);text-shadow:0 0 4px #000;pointer-events:none;margin-bottom:2px}
 `;
 
-export function openBlackHole(host, { target = 'sgra', onClose, sound } = {}) {
+export function openBlackHole(host, { target = 'sgra', onClose, onBeyond, sound } = {}) {
   if (!document.getElementById('bh-style')) { const st = document.createElement('style'); st.id = 'bh-style'; st.textContent = CSS; document.head.appendChild(st); }
   const root = document.createElement('div');
   root.className = 'bh-root';
@@ -199,9 +199,13 @@ export function openBlackHole(host, { target = 'sgra', onClose, sound } = {}) {
   function stopFall() {
     fall = null; lookBack = false; backBtn.classList.remove('on');
     uni.uBeta.value = 0; uni.uInside.value = 0; fallUI.hidden = true; backBtn.hidden = true; root.classList.remove('falling');
-    fallBtn.textContent = '▼ 떨어지기'; fallBtn.classList.remove('on'); act();
+    fallBtn.textContent = '▼ 떨어지기'; fallBtn.classList.remove('on'); beyondBtn.hidden = true; act();
   }
   bar.insertBefore(backBtn, bar.children[1]); bar.insertBefore(fallBtn, backBtn);
+  // 특이점 너머: 아기 우주 가설(스몰린·포프와브스키)로 — 끝까지 떨어진 뒤에만
+  const beyondBtn = document.createElement('button'); beyondBtn.textContent = '▶ 아기 우주로 (가설)'; beyondBtn.hidden = true; beyondBtn.className = 'bh-beyond';
+  beyondBtn.onclick = () => { if (onBeyond) onBeyond(); };
+  bar.insertBefore(beyondBtn, fallBtn);
   const fmtT = (sec) => sec >= 86400 ? `${(sec / 86400).toFixed(1)}일` : sec >= 3600 ? `${(sec / 3600).toFixed(1)}시간` : sec >= 60 ? `${Math.floor(sec / 60)}분 ${Math.floor(sec % 60)}초` : sec >= 1 ? `${sec.toFixed(1)}초` : sec >= 1e-3 ? `${(sec * 1000).toFixed(1)}밀리초` : `${(sec * 1e6).toFixed(1)}마이크로초`;
   const fmtKm = (km) => km >= 1e8 ? `${(km / 1.496e8).toFixed(2)} AU` : km >= 1e4 ? `${Math.round(km / 1e4).toLocaleString('ko-KR')}만 km` : km >= 1 ? `${Math.round(km).toLocaleString('ko-KR')} km` : `${Math.round(km * 1000)} m`;
   const fmtG = (g) => g >= 1e12 ? `${(g / 1e12).toFixed(1)}조 g` : g >= 1e8 ? `${(g / 1e8).toFixed(1)}억 g` : g >= 1e4 ? `${Math.round(g / 1e4).toLocaleString('ko-KR')}만 g` : g >= 1 ? `${Math.round(g).toLocaleString('ko-KR')} g` : g >= 0.001 ? `${g.toFixed(3)} g` : `${g.toExponential(1)} g`;
@@ -239,7 +243,7 @@ export function openBlackHole(host, { target = 'sgra', onClose, sound } = {}) {
     fallUI.querySelector('.l1').textContent = l1;
     fallUI.querySelector('.l2').innerHTML = l2;
     const se = fallUI.querySelector('.st'); se.textContent = st; se.className = 'st ' + cls;
-    if (fall.p >= 1) { fall.done = true; fallBtn.textContent = '■ 그만'; }
+    if (fall.p >= 1) { fall.done = true; fallBtn.textContent = '■ 그만'; if (onBeyond) beyondBtn.hidden = false; }
   }
   const ptr = new Map(); let pinch = 0;
   const act = () => { lastAct = performance.now(); };
