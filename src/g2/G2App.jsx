@@ -122,6 +122,10 @@ export default function G2App() {
   const bump = useCallback(() => setAiVersion((v) => v + 1), [])
   // 마지막으로 본 질문 { id, status }. undefined = 아직 한 번도 확인 안 함(앱을 막 열었음).
   const seenRef = useRef({ id: undefined, status: null })
+  // 앱을 연 직후에는 홈 메뉴를 지켜요: 처음 8초는 '새 질문·새 답'이 와도 화면을 자동으로 넘기지 않고(답만 받아 둠),
+  // 처음 1.5초는 입력도 무시해요(Even 메뉴에서 앱을 열 때 누른 게 그대로 들어와 메뉴가 열리던 것).
+  const appStartRef = useRef(Date.now())
+  const mayAutoSwitch = () => Date.now() - appStartRef.current > 8000
   // 이 기기에서 질문을 보내거나 새 대화를 누르는 중이면, 그사이 받은 '최근 질문'은 무시합니다.
   const pendingRef = useRef(false)
   const wakeRef = useRef(null)
@@ -642,9 +646,11 @@ export default function G2App() {
     applyJob(job)
     if (first || !job) return // 앱을 막 열었을 땐 예전 답으로 화면을 뺏지 않습니다.
     if (id !== seen.id) {
-      const toAsk = { screen: 'ask', page: 0, view: 'summary' }
-      stateRef.current = toAsk
-      setState(toAsk)
+      if (mayAutoSwitch()) {
+        const toAsk = { screen: 'ask', page: 0, view: 'summary' }
+        stateRef.current = toAsk
+        setState(toAsk)
+      }
       // 다른 화면에서 새로 물었으면 이 화면도 그 대화로 따라갑니다.
       if (job.conversationId != null) setConv({ id: job.conversationId, project: job.project || '' })
       bump()
@@ -676,8 +682,8 @@ export default function G2App() {
       question: t.question, answer: t.answer, detail: t.detail, steps: t.steps, imageCount: t.imageCount,
       turns: P.turns.length, pinNav: { idx: P.idx, total: P.turns.length },
     })
-    if (toScreen) {
-      // 이전 답으로 갈 땐 그 답의 첫 쪽부터
+    if (toScreen && (dir !== 0 || mayAutoSwitch())) {
+      // 이전 답으로 갈 땐 그 답의 첫 쪽부터(사용자가 넘긴 건 바로, 자동 전환은 시작 8초 뒤부터)
       const toAsk = { screen: 'ask', page: 0, view: 'summary' }
       stateRef.current = toAsk
       setState(toAsk)
@@ -829,6 +835,7 @@ export default function G2App() {
         if (!g || cancelled) return
         // 링·안경 입력 정리(두 번 누르기 앞의 누르기 버리기, 몰려 온 쓸기 하나로, 화면 바뀐 직후 무시)
         const filter = createGestureFilter((gesture) => {
+          if (Date.now() - appStartRef.current < 1500) return // 앱을 연 그 입력은 무시
           const before = stateRef.current.screen
           handleGesture(gesture)
           if (stateRef.current.screen !== before) filter.screenChanged()
