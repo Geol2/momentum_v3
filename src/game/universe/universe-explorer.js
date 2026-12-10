@@ -1121,6 +1121,69 @@ export function mountUniverseExplorer(container, opts = {}) {
   }
   const bhTarget = (name) => (/궁수자리 A/.test(name) ? 'sgra' : /백조자리 X-1|V404|GRS|A0620/.test(name) ? 'cygx1' : /가이아/.test(name) ? 'gaiabh3' : /M87/.test(name) ? 'm87'
     : /센타우루스 A/.test(name) ? 'cena' : /홈베리/.test(name) ? 'holm15a' : /TON 618/.test(name) ? 'ton618' : 'sgra');
+  // ── 태양의 은하 공전 ──
+  // 은하 중심(궁수자리 A*)에서 약 2만 6천 광년, 초속 약 230 km로 한 바퀴 약 2억 3천만 년(은하년).
+  // 실제 궤도는 완전한 원이 아니고 원반 위아래로도 출렁이지만, 위에서 내려다본 모습은 거의 원이에요.
+  const ORBIT_V = 230;            // km/s (관측값 약 220~240)
+  const GAL_YEAR = 2.3e8;         // 년
+  const orbitOpenedAt = performance.now();
+  // 태양이 향하는 방향: 백조자리 쪽(은경 90°, 은위 0° ≈ 적경 318°, 적위 +48°) → 그 쪽으로 도는 방향을 고름
+  const apex = skyPosM(318.0, 48.3, 1000 * LY);
+  function drawSunOrbit(a, X, Y, mpp, label) {
+    if (a < 0.02) return;
+    const R = Math.hypot(SUN[0] - GC[0], SUN[1] - GC[1]);
+    const th0 = Math.atan2(SUN[1] - GC[1], SUN[0] - GC[0]);
+    const tx = -(SUN[1] - GC[1]) / R, ty = (SUN[0] - GC[0]) / R; // 반시계 방향 접선
+    const dir = (apex[0] - SUN[0]) * tx + (apex[1] - SUN[1]) * ty >= 0 ? 1 : -1;
+    const rPx = R / mpp;
+    ctx.save();
+    // 궤도(점선)
+    ctx.globalAlpha = a * 0.55; ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 6]);
+    ctx.beginPath(); ctx.arc(X(GC[0]), Y(GC[1]), rPx, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    // 과거 위치(몇 년 전엔 궤도 어디쯤?) — 화면 각도는 y가 뒤집혀 있어 부호 주의
+    const at = (yearsAgo) => { const th = th0 - dir * (yearsAgo / GAL_YEAR) * Math.PI * 2; return [GC[0] + R * Math.cos(th), GC[1] + R * Math.sin(th)]; };
+    const marks = [[6.6e7, '6600만 년 전 · 공룡 멸종'], [1.15e8, '반 바퀴 전 · 1억 1500만 년 전'], [2.3e8, '']];
+    const big = smooth(110, 200, rPx); // 궤도가 화면에서 충분히 클 때만 과거 위치 글자(작을 땐 다른 라벨과 겹침)
+    for (const [ya, txt] of marks) {
+      if (!txt) continue;
+      const p = at(ya);
+      ctx.globalAlpha = a * 0.8; ctx.fillStyle = '#ffe08a'; ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 2.5, 0, Math.PI * 2); ctx.fill();
+      label(txt, p[0], p[1], a * 0.85 * big, { dy: -8, color: '#e8d6a0', size: 10 });
+    }
+    // 진행 방향 화살표(태양에서 접선 방향)
+    const L = Math.min(70, Math.max(26, rPx * 0.35));
+    const sxp = X(SUN[0]), syp = Y(SUN[1]);
+    const ux = dir * tx, uy = -dir * ty; // 화면 좌표(y 아래로)
+    const ex = sxp + ux * L, ey = syp + uy * L;
+    ctx.globalAlpha = a; ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(sxp, syp); ctx.lineTo(ex, ey); ctx.stroke();
+    const ang = Math.atan2(uy, ux);
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - 9 * Math.cos(ang - 0.45), ey - 9 * Math.sin(ang - 0.45)); ctx.lineTo(ex - 9 * Math.cos(ang + 0.45), ey - 9 * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fillStyle = '#ffe08a'; ctx.fill();
+    ctx.restore();
+    // 속도·주기·이 화면을 연 뒤 움직인 거리
+    const secs = (performance.now() - orbitOpenedAt) / 1000;
+    const km = Math.round(ORBIT_V * secs);
+    const lines = [
+      `초속 약 ${ORBIT_V} km (시속 약 83만 km) · 백조자리 방향`,
+      `한 바퀴 약 2억 3천만 년 · 태어나서 약 20바퀴`,
+      `이 화면을 연 뒤에도 ${km.toLocaleString('ko-KR')} km 이동`,
+    ];
+    // 글자는 태양 옆이 아니라 화면 왼쪽 아래 고정 상자에(은하 라벨과 겹치지 않게)
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.font = '600 11px "SF Mono",Menlo,Consolas,"Apple SD Gothic Neo","Noto Sans KR",monospace';
+    const head = '태양의 은하 공전 (점선 궤도 · 화살표 = 가는 방향)';
+    const bw = Math.max(...[head, ...lines].map((t) => ctx.measureText(t).width)) + 22, bh = 34 + lines.length * 16;
+    const bx = 14, by = H - 112 - bh;
+    ctx.fillStyle = 'rgba(8,14,10,0.78)'; ctx.strokeStyle = 'rgba(255,224,138,0.55)'; ctx.lineWidth = 1;
+    ctx.fillRect(bx, by, bw, bh); ctx.strokeRect(bx + 0.5, by + 0.5, bw, bh);
+    ctx.fillStyle = '#ffe08a'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText(head, bx + 11, by + 8);
+    lines.forEach((t, i) => { ctx.fillStyle = i === 2 ? '#9dffc4' : '#ffe8a8'; ctx.fillText(t, bx + 11, by + 26 + i * 16); });
+    ctx.restore();
+  }
+
   // 3D 은하 보기 (필요할 때만 불러옴)
   let g3 = null;
   const btn3d = $('.mu-g3');
@@ -1972,6 +2035,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       glow(SUN[0], SUN[1], 4, aMW * smooth(20.4, 20.8, s), '255,240,200');
       label('태양 · 오리온 팔', SUN[0], SUN[1], aMW * smooth(20.4, 20.8, s) * (1 - smooth(21.8, 22.3, s)), { dy: -9, color: '#ffe8a8', size: 10 });
       label('우리은하', GC[0], GC[1] + 60000 * LY, aMW * (1 - smooth(21.8, 22.3, s)), { dy: 0, size: 14 });
+      drawSunOrbit(aMW * smooth(20.3, 20.9, s) * (1 - smooth(22.0, 22.6, s)), sx, sy, mpp, label);
     }
 
     // ── 이웃 별들 ──
