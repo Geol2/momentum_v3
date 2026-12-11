@@ -10,6 +10,8 @@ import { makeShipModel } from './ship-model.js';
 import { loadShip, saveShip, shipOnMap } from './flight-state.js';
 import { PROBES, probeDistanceAU } from './outer.js';
 import { MISSIONS } from './journeys.js';
+import { gstime } from 'satellite.js';
+import moonUrl from './moon-map.webp?url';
 import { planetPositions } from './planets.js';
 import skyUrl from './sky-catalog.json?url';
 import exoUrl from './exo-catalog.json?url';
@@ -169,7 +171,7 @@ const BH_KEY = { '우리은하 중심': 'sgra', '안드로메다 은하': 'm31',
  * @param opts.onExit 우주 화면 전체 닫기(✕)
  * @param opts.onClose 우주선에서 내려 지도로(정보: 지도 위치)
  */
-export function openFlight(host, { world = null, start = null, onClose, onAction = null, onExit = null } = {}) {
+export function openFlight(host, { world = null, start = null, onClose, onAction = null, onExit = null, getSats = null } = {}) {
   if (!document.getElementById('fl-style')) { const st = document.createElement('style'); st.id = 'fl-style'; st.textContent = CSS; document.head.appendChild(st); }
   const root = document.createElement('div');
   root.className = 'fl-root';
@@ -234,6 +236,27 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     bodies.push(b);
   }
   const earth = bodies.find((b) => b.name === '지구');
+  earth.spin = true; // 지구는 실제 자전축(천구 북극)과 지금 자전 각도로 — 위성이 실제 땅 위에 오게
+  // 달: 지구 중심 황도 경도·위도·거리 (간단식, 오차 약 0.5° 이내) → 적도 좌표
+  {
+    const dd = (Date.now() - Date.UTC(2000, 0, 1, 12)) / 86400000;
+    const L0 = (218.316 + 13.176396 * dd) * DEG, M = (134.963 + 13.064993 * dd) * DEG, F = (93.272 + 13.22935 * dd) * DEG;
+    const lon = L0 + 6.289 * DEG * Math.sin(M), lat = 5.128 * DEG * Math.sin(F), dist = (385001 - 20905 * Math.cos(M)) * 1000;
+    const g = ecl2eq([dist * Math.cos(lat) * Math.cos(lon), dist * Math.cos(lat) * Math.sin(lon), dist * Math.sin(lat)]);
+    const p = [earth.p[0] + g[0], earth.p[1] + g[1], earth.p[2] + g[2]];
+    // 위상: 태양-지구-달 각도
+    const sunDir = norm(sub([0, 0, 0], earth.p)), md = norm(g);
+    const cosE = sunDir[0] * md[0] + sunDir[1] * md[1] + sunDir[2] * md[2];
+    const illum = Math.round((1 - cosE) / 2 * 100);
+    const tex = loader.load(moonUrl); tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, uSun: { value: new THREE.Vector3() }, uGain: { value: 1.15 }, uAtm: { value: new THREE.Color(0) } }, vertexShader: PL_VERT, fragmentShader: PL_FRAG });
+    const mesh = new THREE.Mesh(sphereGeo, mat);
+    // 늘 같은 면(앞면)이 지구를 보게
+    const X = norm(sub(earth.p, p)), Z = norm(cross(X, eclN)), Y = cross(Z, X);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...X), new THREE.Vector3(...Y), new THREE.Vector3(...Z)));
+    scene.add(mesh);
+    bodies.push({ name: '달', kind: 'planet', moon: true, p, r: 1737400, sub: `지구에서 ${bigKo(Math.round(dist / 1000))} km · 오늘 ${illum}% 밝음`, mesh, mat });
+  }
 
   // ── 점 묶음(별·은하 점 구름): 실제 위치(Float64) → 매 프레임 화면 위치로 ──
   function makePoints(n, renderOrder = 0) {
@@ -416,6 +439,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     if (b.kind === 'sun') return b.r * 12;
     if (b.kind === 'star' || b.kind === 'exo') return Math.max(b.r * 40, 0.3 * AU);
     if (b.kind === 'probe') return 2e5;
+    if (b.kind === 'sat') return 1500;
     return b.r * 2.6;
   }
   function placeNear(b) {
@@ -585,6 +609,49 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
 
   // ── 매 프레임 ──
   const tmp = new THREE.Vector3();
+  const spinM = new THREE.Matrix4(), spinX = new THREE.Vector3(), spinY = new THREE.Vector3(), spinZ = new THREE.Vector3();
+  // ── 인공위성·우주 쓰레기: 지구 근처(40만 km 안)에서만, 실제 궤도 요소(CelesTrak)로 지금 위치 ──
+  const SAT_COL = { station: [1, 0.85, 0.3], starlink: [0.72, 0.84, 1], active: [0.45, 1, 0.65], debris: [1, 0.45, 0.3] };
+  const SAT_KO = (n) => (/^ISS/.test(n) ? '국제우주정거장 (ISS)' : /^CSS|TIANHE/.test(n) ? '톈궁 우주정거장' : n);
+  let satG = null, satCap = 0, satColored = 0, satInfo = null;
+  const satBodies = new Map();
+  function updateSats() {
+    const dE = len(sub(earth.p, ship.p));
+    const S = getSats && dE < 4e8 ? getSats() : null;
+    if (!S || !S.count) { if (satG) satG.pts.visible = false; satInfo = null; return; }
+    S.step(3);
+    const n = S.count;
+    if (!satG || n > satCap) {
+      if (satG) { scene.remove(satG.pts); satG.geo.dispose(); satG.pts.material.dispose(); }
+      satCap = Math.ceil(n * 1.25); satG = makePoints(satCap, 4); satColored = 0;
+    }
+    for (; satColored < n; satColored++) satG.col.set(SAT_COL[S.sats[satColored].kind] || SAT_COL.active, satColored * 3);
+    satG.geo.attributes.color.needsUpdate = true;
+    const g = gstime(new Date()), cg = Math.cos(g), sg = Math.sin(g), pos = S.pos, ok = S.ok, RE_M = 6371000;
+    for (let i = 0; i < satCap; i++) {
+      if (i >= n || !ok[i]) { satG.alpha[i] = 0; satG.size[i] = 0; continue; }
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+      // 지구 고정 좌표 → 관성(적도) 좌표: 그리니치 항성시만큼 돌림
+      const dx = (x * cg - y * sg) * RE_M + earth.p[0] - ship.p[0], dy = (x * sg + y * cg) * RE_M + earth.p[1] - ship.p[1], dz = z * RE_M + earth.p[2] - ship.p[2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, R = comp(d);
+      satG.pos[i * 3] = dx / d * R; satG.pos[i * 3 + 1] = dy / d * R; satG.pos[i * 3 + 2] = dz / d * R;
+      const kind = S.sats[i].kind;
+      satG.size[i] = kind === 'station' ? 5 : 1.9;
+      satG.alpha[i] = (kind === 'starlink' ? 0.5 : kind === 'debris' ? 0.65 : 0.85) * Math.min(1, 6e7 / d);
+    }
+    satG.geo.attributes.position.needsUpdate = true; satG.geo.attributes.aSize.needsUpdate = true; satG.geo.attributes.aAlpha.needsUpdate = true;
+    satG.pts.visible = true;
+    // 우주정거장은 목적지로 고를 수 있게(이름표·자동 비행)
+    for (let i = 0; i < Math.min(n, 80); i++) {
+      if (S.sats[i].kind !== 'station' || !ok[i]) continue;
+      let b = satBodies.get(i);
+      if (!b) { b = { name: SAT_KO(S.sats[i].name), kind: 'sat', r: 60, p: [0, 0, 0] }; bodies.push(b); satBodies.set(i, b); }
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+      b.p = [(x * cg - y * sg) * RE_M + earth.p[0], (x * sg + y * cg) * RE_M + earth.p[1], z * RE_M + earth.p[2]];
+      b.sub = `고도 ${Math.round(S.alt[i])} km · 초속 ${S.vel[i].toFixed(1)} km · 90분에 지구 한 바퀴`;
+    }
+    satInfo = S.counts;
+  }
   const fwd = () => tmp.set(0, 0, -1).applyQuaternion(ship.q).toArray();
   let dead = false, raf = 0, last = performance.now(), nearInfo = { d: Infinity, b: null };
   function render(p, R, d) { return [(p[0] - ship.p[0]) / d * R, (p[1] - ship.p[1]) / d * R, (p[2] - ship.p[2]) / d * R]; }
@@ -644,19 +711,24 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     // ── 목표 속도 ──
     let want = thrToV(ship.thr), moveDir = fwd(), left = Infinity;
     if (ship.auto && ship.target) {
-      const tp = ship.target.p, toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
+      // 행성·달은 해가 비치는 쪽(낮)으로 도착하도록, 행성 옆 '해 쪽 지점'을 목표로
+      const tb = ship.target, lit = tb.kind === 'planet';
+      let tp = tb.p;
+      if (lit) { const sd = norm(sub([0, 0, 0], tb.p)), sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist]; }
+      const toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
       // 기수: 최대 초당 1.6rad로 목적지 쪽으로(위 방향은 기준 '위'에 맞춰 뒤틀리지 않게)
       const upV = Math.abs(dir[0] * refUp[0] + dir[1] * refUp[1] + dir[2] * refUp[2]) > 0.98 ? tmp.set(0, 1, 0).applyQuaternion(ship.q).clone() : new THREE.Vector3(...refUp);
       const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), upV));
       ship.q.rotateTowards(goal, 1.6 * dt);
       const f = fwd(), cosA = f[0] * dir[0] + f[1] * dir[1] + f[2] * dir[2];
-      left = dist - stopDist(ship.target);
+      left = lit ? dist : dist - stopDist(ship.target);
       // 기수가 맞을수록 빠르게(돌아서는 동안은 천천히), 남은 거리에 비례해 감속 → 반드시 그 자리에 멈춤
       const align = Math.max(0, (cosA - 0.4) / 0.6) ** 2;
       want = Math.max(20, left * 1.3) * align;
       moveDir = dir; // 실제 이동은 목적지 쪽으로(옆으로 새지 않게)
       if (left < Math.max(stopDist(ship.target) * 0.02, 20)) {
         ship.auto = false; want = 0; ship.v = 0; $('.b-auto').classList.remove('on'); thrIn.value = '0'; ship.thr = 0;
+        if (lit) ship.lookGoal = tb.p; // 도착하면 행성 쪽으로 돌아봄(해는 등 뒤)
         if (ship.target.view) { ship.lookGoal = ship.target.view; ship.target = bodies.find((b) => b.p === ship.target.view) || null; } // 도착하면 볼 곳으로 고개 돌리기
         if (route && route.steps[route.i]?.b === ship.target) routeArrived();
         else toast(`${ship.target.name} 도착${ship.target.sub ? ' · ' + ship.target.sub : ''}`);
@@ -697,7 +769,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     }
     if (ship.lookGoal && !ship.auto) {
       const dir = norm(sub(ship.lookGoal, ship.p));
-      const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(...NGP)));
+      const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(...refUp)));
       ship.q.slerp(goal, Math.min(1, dt * 1.6));
       if (ship.q.angleTo(goal) < 0.01 || ptr.size) ship.lookGoal = null;
     }
@@ -735,6 +807,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       const rp = render(b.p, R, d);
       if (b.mesh) {
         b.mesh.position.set(...rp); b.mesh.scale.setScalar(b.r * k);
+        if (b.spin) { // 본초 자오선(그림 가운데)이 적경 = 그리니치 항성시 쪽, 위는 천구 북극
+          const g = gstime(new Date());
+          b.mesh.quaternion.setFromRotationMatrix(spinM.makeBasis(spinX.set(Math.cos(g), Math.sin(g), 0), spinY.set(0, 0, 1), spinZ.set(Math.sin(g), -Math.cos(g), 0)));
+        }
         if (b.mat) { const s = norm(sub([0, 0, 0], b.p)); b.mat.uniforms.uSun.value.set(...s); }
       }
       if (b.glow) { // 태양 빛무리: 멀리서도 보이게(겉보기 크기 최소 몇 픽셀)
@@ -788,6 +864,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       }
       g.geo.attributes.position.needsUpdate = true; g.geo.attributes.aSize.needsUpdate = true; g.geo.attributes.aAlpha.needsUpdate = true;
     }
+    updateSats();
     // 별: 겉보기 등급 = 절대등급 + 5·log10(거리/10pc)
     const appMag = [];
     if (stars) {
@@ -840,6 +917,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       let score;
       if (b.kind === 'planet' || b.kind === 'sun') score = d < 200 * AU ? 100 + (b.r / d) * fp : (b.kind === 'sun' && d < 30 * LY ? 50 : -1);
       else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
+      else if (b.kind === 'sat') score = d < 3e7 ? 85 : -1;
       else { const px = (b.r / d) * fp; score = (b.kind === 'deep' || b.kind === 'galaxy' ? px > 6 && px < W * 1.5 : px > 3) ? 20 + Math.min(60, px / 4) - (b.kind === 'deep' ? 15 : 0) : -1; }
       if (b === ship.target) score = 1000;
       if (score > 0) cand.push([score, b]);
@@ -919,7 +997,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     } else $('.l2').textContent = '목적지 없음 — 이름을 탭하거나 [목적지]를 눌러요';
     const nb = nearInfo.b;
     const nName = nb ? (nb.name || stars?.names[nb.si] || '별') : '';
-    $('.l3').textContent = nb && isFinite(nearInfo.d) ? `가장 가까운 천체 · ${nName.replace(/ \(.*\)$/, '')} ${fmtDist(Math.max(0, nearInfo.d))}` : '';
+    $('.l3').textContent = (nb && isFinite(nearInfo.d) ? `가장 가까운 천체 · ${nName.replace(/ \(.*\)$/, '')} ${fmtDist(Math.max(0, nearInfo.d))}` : '')
+      + (satInfo ? ` · 위성 ${(satInfo.active + satInfo.station + satInfo.starlink).toLocaleString('ko-KR')}(스타링크 ${satInfo.starlink.toLocaleString('ko-KR')}) · 우주 쓰레기 ${satInfo.debris.toLocaleString('ko-KR')}` : '');
     $('.thr-v').textContent = ship.auto ? '자동' : fmtSpeed(thrToV(ship.thr));
   }
 
@@ -930,16 +1009,20 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const t = ship.target, L = [];
     if (t) {
       if (t.kind === 'planet') {
+        if (t === earth) L.push(['지구로 들어가기 · 위성·우주 쓰레기·근접 소행성', () => act('enterEarth', {})]);
         L.push([`${t.name} 가까이 보기`, () => act('planet3d', { name: t.name })]);
-        let from = '지구', bd = Infinity;
-        for (const b of bodies) if (b.kind === 'planet' && b !== t) { const d = len(sub(b.p, ship.p)); if (d < bd) { bd = d; from = b.name; } }
-        L.push([`비행 계획 ${from}→${t.name}`, () => act('mission', { from, to: t.name })]);
+        if (!t.moon) {
+          let from = '지구', bd = Infinity;
+          for (const b of bodies) if (b.kind === 'planet' && !b.moon && b !== t) { const d = len(sub(b.p, ship.p)); if (d < bd) { bd = d; from = b.name; } }
+          L.push([`비행 계획 ${from}→${t.name}`, () => act('mission', { from, to: t.name })]);
+        }
       }
       if (t.kind === 'sun') L.push(['태양계 3D', () => act('solar3d', {})]);
       if (t.kind === 'exo') L.push(['행성계 3D', () => act('system3d', { name: t.name })]);
       if (t.bh || BH_KEY[t.name]) L.push(['블랙홀 체험', () => act('bh', { name: t.name, key: BH_KEY[t.name] })]);
       if (GIANTS.has(t.name)) L.push(['실제 크기 비교 3D', () => act('giant', { name: t.name, ly: t.ly || len(t.p) / LY })]);
     }
+    if (t !== earth && len(sub(earth.p, ship.p)) < 1e9) L.push(['지구로 들어가기', () => act('enterEarth', {})]);
     if (route) {
       L.push(['다음 경유지 ▸', () => routeNext()]);
       L.push(['실제 궤적 재현', () => act('journeys', { id: route.m.id })]);

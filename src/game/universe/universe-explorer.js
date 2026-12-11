@@ -1134,6 +1134,11 @@ export function mountUniverseExplorer(container, opts = {}) {
   btnMulti.addEventListener('click', () => openMV('horizon'));
   // 우주선에서 부탁한 기능 열기(가까이 보기·블랙홀·멀티버스·비행 계획·탐사선·오늘의 우주·밤하늘·3D 은하·소리)
   async function flightAction(kind, a = {}) {
+    if (kind === 'enterEarth') { // 우주선에서 내려 지구로(위성·우주 쓰레기·근접 소행성·달 정보가 있는 기존 지구 화면)
+      skipShipView = true; flView?.destroy?.();
+      setTimeout(() => { $('.mu-home').click(); toast('지구 · 위성·우주 쓰레기는 확대해서, 근접 소행성은 아래 버튼으로 — 3D 버튼으로 우주선 복귀'); }, 30);
+      return;
+    }
     if (kind === 'planet3d') openCloseup('openPlanet3D', { name: a.name, date: new Date() });
     else if (kind === 'solar3d') openCloseup('openSolar3D', { date: new Date() });
     else if (kind === 'mission') openCloseup('openMission', { from: a.from, to: a.to });
@@ -1155,7 +1160,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     }
   }
   // 우주선 타기(조종석 3D) — 다른 별 근처에 와 있으면 거기서 출발
-  let flView = null;
+  let flView = null, skipShipView = false;
   $('.mu-ship').addEventListener('click', async () => {
     if (flView) return;
     flView = 'loading';
@@ -1166,9 +1171,10 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (paused) cancelAnimationFrame(raf);
       // 이번에 '찾기'·워프로 다른 곳에 가 있으면 거기서, 아니면 지난번 세워 둔 자리에서 이어서
       const start = visited && visited.t > lastFlightClose && awayFromSun() ? hereName() : null;
-      flView = openFlight(root, { world, start, onAction: flightAction, onExit: () => close(), onClose: (info) => {
+      flView = openFlight(root, { world, start, onAction: flightAction, getSats: () => (satSys ||= createSatellites()), onExit: () => close(), onClose: (info) => {
         flView = null; lastFlightClose = performance.now();
-        if (info) { parked = info; showShip(info); }
+        if (info) { parked = info; if (!skipShipView) showShip(info); }
+        skipShipView = false;
         if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); }
       } });
     } catch (e) { flView = null; console.error('flight', e); toast('우주선을 띄울 수 없어요'); }
