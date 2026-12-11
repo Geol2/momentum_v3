@@ -362,7 +362,12 @@ export function mountUniverseExplorer(container, opts = {}) {
   ro.observe(root);
   resize();
 
-  const setTarget = (v) => { targetS = clamp(v, S_MIN, S_MAX); };
+  // 태양에서 1광년 넘게 떨어진 곳(다른 별로 날아간 경우)은 그 별의 행성·소천체 자료가 없어서,
+  // 별이 보이는 '이웃 별들' 배율(폭 약 1광년)보다 더 확대하지 않아요 — 더 들어가면 별이 사라져 빈 화면이 되고,
+  // 계속 확대하면 지구 쪽으로 끌려와 태양계가 나오던 것도 막아요.
+  const AWAY_MIN_S = 17.4;
+  const farFromSun = () => { if (focus) return false; const c = getCam(s); return Math.hypot(c[0] - SUN[0], c[1] - SUN[1]) > LY; };
+  const setTarget = (v) => { targetS = clamp(v, farFromSun() ? Math.max(S_MIN, AWAY_MIN_S) : S_MIN, S_MAX); };
   const markInteracted = () => {
     if (!interacted) { interacted = true; ui.hint.style.opacity = '0'; }
   };
@@ -796,9 +801,9 @@ export function mountUniverseExplorer(container, opts = {}) {
   // 안내 상자는 처음 몇 초만
   setTimeout(() => { if (!destroyed) ui.hint.style.opacity = '0'; }, 6000);
   $('.mu-home').addEventListener('click', () => {
-    setTarget(S_START); spin = { vx: 0, vy: 0 }; earth.setView(myLoc.lat, myLoc.lon);
-    pan = [0, 0]; panVel = [0, 0]; anchor = null;
     if (focus) exitFocus();
+    pan = [0, 0]; panVel = [0, 0]; anchor = null; // 먼저 태양 쪽으로 돌려놔야 확대 제한(다른 별 근처)에 안 걸려요
+    setTarget(S_START); spin = { vx: 0, vy: 0 }; earth.setView(myLoc.lat, myLoc.lon);
   });
 
   // ── 키보드 ──
@@ -899,9 +904,24 @@ export function mountUniverseExplorer(container, opts = {}) {
   });
   function arriveAt(tg) {
     if (focus) { exitFocus(); focus = null; }
-    s = targetS = tg.s;
+    s = targetS = Math.max(tg.s, AWAY_MIN_S); // 다른 별은 이름·점이 또렷이 보이는 배율로
     const b = baseCam(s); pan = [tg.wx - b[0], tg.wy - b[1]]; panVel = [0, 0]; anchor = null;
     arrival = { wx: tg.wx, wy: tg.wy, name: tg.name.replace(/ \(.*\)$/, ''), t0: performance.now() };
+    visited = { wx: arrival.wx, wy: arrival.wy, name: arrival.name };
+  }
+  // 다른 별·천체로 날아가 있는지: 화면 가운데가 태양에서 멀면(화면 폭보다, 그리고 0.3광년보다) 그 거리, 아니면 0.
+  // 이때는 '이웃 별들·오르트 구름·태양계…' 같은 태양 기준 설명과 태양계 3D를 쓰지 않아요.
+  let visited = null;
+  function awayFromSun() {
+    if (focus) return 0;
+    const c = getCam(s), dSun = Math.hypot(c[0] - SUN[0], c[1] - SUN[1]);
+    return dSun > Math.max(mppAt(s) * Math.min(W, H) * 0.6, 0.3 * LY) ? dSun : 0;
+  }
+  // 지금 보고 있는 곳의 이름: 방금 날아온 곳 → 가까운 이름 있는 천체 → 없으면 성간 공간
+  function hereName() {
+    const c = getCam(s), span = Math.pow(10, s);
+    if (visited && Math.hypot(c[0] - visited.wx, c[1] - visited.wy) < Math.max(span * 0.6, 2 * LY)) return visited.name;
+    return nearestNamed(c, span);
   }
   // ── 이름으로 찾기 ──
   const findBox = $('.mu-findbox'), findIn = findBox.querySelector('input'), findList = findBox.querySelector('.mu-findlist');
@@ -1211,9 +1231,9 @@ export function mountUniverseExplorer(container, opts = {}) {
     const q = document.createElement('button'); q.className = 'mu-q3'; q.textContent = '3D'; q.setAttribute('aria-label', '3D 은하 보기');
     root.querySelector('.mu-close').after(q);
     // 태양계 단계(지구~태양권)에서는 태양계 3D, 그 밖은 3D 은하
-    q.addEventListener('click', () => { if (s > 8.6 && s < 16.5 && !focus) openCloseup('openSolar3D', { date: simDate() }); else open3D(); });
+    q.addEventListener('click', () => { if (s > 8.6 && s < 16.5 && !focus && !awayFromSun()) openCloseup('openSolar3D', { date: simDate() }); else open3D(); });
   }
-  $('.mu-go-home').addEventListener('click', () => { ui.modal.hidden = true; setTarget(S_START); });
+  $('.mu-go-home').addEventListener('click', () => { ui.modal.hidden = true; $('.mu-home').click(); });
   $('.mu-stay').addEventListener('click', () => { ui.modal.hidden = true; });
   $('.mu-reset').addEventListener('click', () => {
     found.clear(); found.add('earth');
@@ -1271,7 +1291,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       test('태양', SUN[0], SUN[1]);
       if (sky) {
         for (let i = 0; i < sky.rows.length; i++) { const r = sky.rows[i]; if (r[0]) test(r[0].replace(/ \(.*\)$/, ''), sky.x[i], sky.y[i]); }
-        if (s > 17.4) for (const d of sky.dso) test(d.name.replace(/ \(.*\)$/, ''), d.pos[0], d.pos[1]);
+        if (s > 17.3) for (const d of sky.dso) test(d.name.replace(/ \(.*\)$/, ''), d.pos[0], d.pos[1]);
       }
     } else if (s >= 20.6 && s < 23.2) {
       if (Math.hypot(c[0] - GC[0], c[1] - GC[1]) < 60000 * LY) return null; // 우리은하 안이면 '우리은하'로 충분
@@ -1362,6 +1382,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     const key = lab + '|' + px.toFixed(0);
     if (hudCache.sb !== key) { hudCache.sb = key; ui.sbBar.style.width = `${px.toFixed(1)}px`; ui.sbLab.textContent = lab; }
   }
+  const awayIdx = (idx) => idx <= 5 && !!awayFromSun();
   function updateHud() {
     if (s > 10.5 || focus) loadCatalogs();
     btn3d.hidden = false;
@@ -1455,6 +1476,14 @@ export function mountUniverseExplorer(container, opts = {}) {
       setText('step', ui.step, 'ORB');
       setText('name', ui.name, ms ? `${hud.name}과 위성들` : hud.name);
       setText('desc', ui.desc, `${info.moons}${exactNote} · T ${when} (${SPEEDS[speedIdx][1]})${ms ? ' · 위성을 탭하면 정보가 나와요' : ''}`);
+    } else if (awayIdx(idx)) {
+      // 다른 별 근처: 태양 기준 설명(프록시마까지 4.24광년, 태양계…) 대신 지금 있는 곳 이야기
+      const dSun = awayFromSun(), here = hereName();
+      setText('step', ui.step, `${String(idx + 1).padStart(2, '0')}/${LEVELS.length}`);
+      setText('name', ui.name, here ? `${here} 근처` : '성간 공간');
+      const empty = targetS <= AWAY_MIN_S + 0.05 ? ' 행성 자료가 없는 곳이라 이 정도까지만 확대돼요.' : '';
+      const cat = idx === 5 && catalog ? ' 외계 행성이 확인된 별은 점으로 찍혀 있어요 — 탭하면 그 행성계로 가요.' : '';
+      setText('desc', ui.desc, `태양에서 ${fmtLy(dSun / LY)} 떨어진 곳 — 여기 보이는 건 태양계가 아니라 ${here || '이 근처 별'} 주변이에요.${empty}${cat} ⌂ 버튼을 누르면 지구로 돌아가요.`);
     } else {
       setText('step', ui.step, `${String(idx + 1).padStart(2, '0')}/${LEVELS.length}`);
       setText('name', ui.name, lv.name);
@@ -1474,7 +1503,8 @@ export function mountUniverseExplorer(container, opts = {}) {
     }
     const lvW = ui.ladder.clientWidth;
     if (lvW) ui.lvMark.style.left = `${(frac / LEVELS.length) * lvW}px`;
-    const lvName = hud && hud.kind === 'star' ? `${hud.sys.name} 행성계` : hud ? hud.name : `${String(idx + 1).padStart(2, '0')} ${LEVELS[idx].name}`;
+    const away = !hud && awayIdx(idx) ? hereName() || '성간 공간' : '';
+    const lvName = hud && hud.kind === 'star' ? `${hud.sys.name} 행성계` : hud ? hud.name : away ? `${String(idx + 1).padStart(2, '0')} ${away}${away === '성간 공간' ? '' : ' 근처'}` : `${String(idx + 1).padStart(2, '0')} ${LEVELS[idx].name}`;
     setText('lv', ui.lvText, `<b>${lvName}</b> · 폭 <b>${fmtLength(span)}</b> · 빛으로 ${fmtLightTime(span)} · 발견 ${found.size}/${LEVELS.length}`, true);
     setText('where', ui.where, whereLine(), true);
     updateScaleBar();
@@ -2472,7 +2502,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (Math.hypot(...panVel) < mppAt(s) * 0.05) panVel = [0, 0];
     }
     // 지구 근처로 들어오면(가리킨 확대가 아닐 때) 이동한 것을 서서히 되돌려 지구를 화면 중앙에
-    if (!anchor && pointers.size === 0 && targetS < 9.3 && !focus && (pan[0] || pan[1])) {
+    if (!anchor && pointers.size === 0 && targetS < 9.3 && !focus && (pan[0] || pan[1]) && !farFromSun()) {
       const k = Math.min(1, dt * 3);
       pan = [pan[0] * (1 - k), pan[1] * (1 - k)];
       if (Math.hypot(...pan) < mppAt(s) * 0.5) pan = [0, 0];
