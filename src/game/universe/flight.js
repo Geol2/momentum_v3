@@ -91,6 +91,9 @@ const CSS = `
 .fl-info .l{color:var(--gd);font-size:10.5px;margin-top:2px;line-height:1.45}
 .fl-info .l b{color:var(--g)}
 .fl-close{position:absolute;top:10px;right:10px;width:38px;height:38px;z-index:4}
+.fl-wide{position:absolute;top:56px;right:10px;width:38px;height:38px;z-index:4;border:1px solid var(--g2);background:rgba(1,22,11,.82);color:var(--g);font:inherit;font-weight:700;font-size:15px;cursor:pointer}
+.fl-root.clean .fl-info,.fl-root.clean .fl-bar,.fl-root.clean .fl-canopy{display:none}
+.fl-root.clean .fl-wide{background:rgba(61,255,143,.3)}
 .fl-bar{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;
   padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(1,8,5,.95) 45%)}
 .fl-bar button,.fl-close,.fl-dest button{border:1px solid var(--g2);background:rgba(1,22,11,.82);color:var(--g);font-family:inherit;font-weight:700;font-size:11px;cursor:pointer;
@@ -151,7 +154,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   root.className = 'fl-root';
   root.innerHTML = `${CANOPY}<div class="fl-labs"></div><div class="fl-ret"></div><div class="fl-arrow" hidden></div>
     <div class="fl-info mu-frame"><h3>우주선 · 조종석</h3><div class="l l1"></div><div class="l l2"></div><div class="l l3"></div></div>
-    <button class="fl-close mu-frame" aria-label="닫기">✕</button>
+    <button class="fl-close mu-frame" aria-label="닫기">✕</button><button class="fl-wide" aria-label="화면 넓게 보기" title="정보·버튼 숨기고 넓게 보기">⤢</button>
     <div class="fl-toast mu-frame"></div>
     <div class="fl-dest mu-frame" hidden><input type="search" placeholder="목적지 (예: 화성, 시리우스, 안드로메다, 트라피스트)" autocomplete="off"><div class="list"></div></div>
     <div class="fl-bar">
@@ -179,7 +182,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   const bodies = []; // { name, kind, p, r(m), sub, mesh?, sprite?, stop }
   // 시점: 1인칭(조종석) ↔ 3인칭(뒤에서 우주선을 보며) — yaw/pitch는 카메라를 우주선 둘레로 돌려본 각도
   const steer = { yaw: 0, pitch: 0, roll: 0 }; // 아직 반영 안 된 회전(라디안)
-  const view = { third: false, yaw: 0, pitch: 0, lastOrbit: 0, turn: 0, bank: 0, camQ: new THREE.Quaternion(), boost: false };
+  const view = { third: false, dist: 8, yaw: 0, pitch: 0, lastOrbit: 0, turn: 0, bank: 0, camQ: new THREE.Quaternion(), boost: false };
   const disposers = [];
 
   // ── 태양과 행성 ──
@@ -381,6 +384,11 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     const k = (camera.fov * DEG) / H;
     if (view.third && (ptr.size >= 2 || orbitBtn)) { // 카메라만 우주선 둘레로
       const f = ptr.size >= 2 ? 0.5 : 1;
+      if (ptr.size >= 2) {
+        const [a, b] = [...ptr.values()], pd = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) view.dist = Math.max(2.6, Math.min(26, view.dist * (pinch / pd)));
+        pinch = pd;
+      }
       view.yaw -= dx * k * 1.6 * f; view.pitch = Math.max(-1.3, Math.min(1.3, view.pitch - dy * k * 1.6 * f)); view.lastOrbit = performance.now();
       return;
     }
@@ -390,13 +398,21 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       if (moved > 8 && ship.auto) { ship.auto = false; $('.b-auto').classList.remove('on'); toast('수동 조종 — [자동 비행]을 누르면 다시 목적지로'); }
     }
   });
+  let lastTap = 0;
   cv.addEventListener('dblclick', () => { view.yaw = 0; view.pitch = 0; });
+  cv.addEventListener('pointerup', (e) => { if (moved < 8 && e.pointerType === 'touch') { const t = performance.now(); if (t - lastTap < 320) { view.yaw = 0; view.pitch = 0; } lastTap = t; } });
   const up = (e) => {
     if (ptr.has(e.pointerId) && moved < 8) pick(e.clientX - cv.getBoundingClientRect().left, e.clientY - cv.getBoundingClientRect().top);
-    ptr.delete(e.pointerId);
+    ptr.delete(e.pointerId); if (ptr.size < 2) pinch = 0;
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', (e) => ptr.delete(e.pointerId));
-  cv.addEventListener('wheel', (e) => { e.preventDefault(); setThr(ship.thr - e.deltaY * 0.0006); }, { passive: false });
+  // 휠: 3인칭은 카메라 멀리·가까이, 1인칭은 속도
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (view.third) view.dist = Math.max(2.6, Math.min(26, view.dist * Math.exp(e.deltaY * 0.0015)));
+    else setThr(ship.thr - e.deltaY * 0.0006);
+  }, { passive: false });
+  let pinch = 0;
   const keys = new Set();
   const onKey = (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type === 'search') return;
@@ -499,9 +515,13 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     view.third = third; craft.visible = third; root.classList.toggle('tp', third);
     $('.b-view').textContent = third ? '1인칭' : '3인칭';
     view.camQ.copy(ship.q); view.yaw = 0; view.pitch = 0;
-    if (third) toast('3인칭 · 드래그한 쪽으로 기수 · 두 손가락(오른쪽 버튼) 드래그로 카메라 돌려보기 · 두 번 클릭하면 뒤로');
+    camera.fov = third ? 74 : 60; camera.updateProjectionMatrix();
+    try { localStorage.setItem('momentum.flight.view', third ? '3' : '1'); } catch { /* 저장 불가 — 이번만 */ }
+    if (third) toast('3인칭 · 드래그 = 조종 · 두 손가락(오른쪽 버튼) = 카메라 돌리기 · 핀치(휠) = 멀리/가까이 · 두 번 탭 = 뒤로');
   }
   $('.b-view').onclick = () => setView(!view.third);
+  try { if (localStorage.getItem('momentum.flight.view') === '3') setView(true); } catch { /* 저장 불가 */ }
+  $('.fl-wide').onclick = () => root.classList.toggle('clean');
   // 부스트: 누르는 동안 10배 (자동 비행 중에도)
   const bb = $('.b-boost');
   const boostOn = (on) => { view.boost = on; bb.classList.toggle('on', on); };
@@ -622,10 +642,9 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     }
     if (view.third) {
       view.camQ.slerp(ship.q, Math.min(1, dt * 4)); // 카메라가 살짝 늦게 따라와 회전이 느껴지게
-      if (performance.now() - view.lastOrbit > 4000 && !ptr.size) { view.yaw *= 1 - Math.min(1, dt * 1.5); view.pitch *= 1 - Math.min(1, dt * 1.5); }
       const oq = new THREE.Quaternion().setFromEuler(new THREE.Euler(view.pitch, view.yaw, 0, 'YXZ'));
       const cq = view.camQ.clone().multiply(oq);
-      const off = new THREE.Vector3(0, 0.85, 4.2).applyQuaternion(cq); // 우주선이 화면 아래쪽에 오도록 뒤·위에서
+      const off = new THREE.Vector3(0, 0.2 * view.dist, view.dist).applyQuaternion(cq); // 뒤·위에서(거리는 휠·핀치로)
       camera.position.copy(off);
       camera.quaternion.copy(cq).multiply(new THREE.Quaternion().setFromAxisAngle(AX.x, -0.06));
       craft.quaternion.copy(ship.q);
@@ -763,7 +782,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       if (k >= labPool.length) break;
       const s = screenOf(b.p); if (!s || hiddenBehind(b)) continue;
       const [x, y, d] = s;
-      if (x < -40 || x > W + 40 || y < 30 || y > H - 90) continue;
+      if (x < -40 || x > W + 40 || y < 30 || y > H - (root.classList.contains('clean') ? 16 : 90)) continue;
       const w = 130, rpx = (b.r / d) * fp;
       const ly = y - Math.min(rpx, H * 0.4) - 6;
       if (boxes.some((q) => Math.abs(q[0] - x) < w * 0.75 && Math.abs(q[1] - ly) < 15)) continue;
