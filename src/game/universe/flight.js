@@ -178,6 +178,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   const ship = { p: [0, 0, 0], q: new THREE.Quaternion(), v: 0, thr: 0, auto: false, target: null };
   const bodies = []; // { name, kind, p, r(m), sub, mesh?, sprite?, stop }
   // 시점: 1인칭(조종석) ↔ 3인칭(뒤에서 우주선을 보며) — yaw/pitch는 카메라를 우주선 둘레로 돌려본 각도
+  const steer = { yaw: 0, pitch: 0, roll: 0 }; // 아직 반영 안 된 회전(라디안)
   const view = { third: false, yaw: 0, pitch: 0, lastOrbit: 0, turn: 0, bank: 0, camQ: new THREE.Quaternion(), boost: false };
   const disposers = [];
 
@@ -357,7 +358,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     ship.p = [b.p[0] + (away[0] * 0.94 + side[0] * 0.34) * d, b.p[1] + (away[1] * 0.94 + side[1] * 0.34) * d, b.p[2] + (away[2] * 0.94 + side[2] * 0.34) * d];
     if (len(b.p) === 0) ship.p = [b.p[0] + side[0] * d, b.p[1] + side[1] * d, b.p[2] + side[2] * d];
     lookAt(b.view || b.p);
-    ship.v = 0; ship.auto = false; ship.target = b;
+    ship.v = 0; ship.auto = false; ship.target = b; ship.vd = null;
   }
   function startAt(name) {
     const b = bodies.find((x) => x.name === name) || bodies.find((x) => x.name.startsWith(name) || name.startsWith(x.name));
@@ -384,9 +385,9 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       return;
     }
     if (ptr.size === 1) {
-      if (view.third) { rot(AX.y, -dx * k); rot(AX.x, -dy * k); view.turn += -dx * k; } // 드래그한 쪽으로 기수
-      else { rot(AX.y, dx * k); rot(AX.x, dy * k); }
-      if (moved > 8) ship.auto = false;
+      // 두 시점 모두 끈 쪽으로 기수(오른쪽으로 끌면 오른쪽으로) — 바로 돌리지 않고 쌓았다가 부드럽게
+      steer.yaw -= dx * k * 0.9; steer.pitch -= dy * k * 0.9;
+      if (moved > 8 && ship.auto) { ship.auto = false; $('.b-auto').classList.remove('on'); toast('수동 조종 — [자동 비행]을 누르면 다시 목적지로'); }
     }
   });
   cv.addEventListener('dblclick', () => { view.yaw = 0; view.pitch = 0; });
@@ -416,7 +417,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   thrIn.addEventListener('input', () => setThr(Number(thrIn.value) / 1000));
   function stop() { ship.auto = false; ship.thr = 0; thrIn.value = '0'; ship.v = 0; $('.b-auto').classList.remove('on'); }
   $('.b-stop').onclick = stop;
-  $('.b-home').onclick = () => { setTarget(earth); ship.auto = true; $('.b-auto').classList.add('on'); };
+  $('.b-home').onclick = () => go(earth);
   $('.b-auto').onclick = () => {
     if (!ship.target) { toast('목적지를 먼저 골라 주세요 (이름을 탭하거나 목적지 버튼)'); return; }
     ship.auto = !ship.auto; $('.b-auto').classList.toggle('on', ship.auto);
@@ -439,7 +440,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       L = bodies.filter((b) => normName(b.name).includes(q)).sort((a, b) => rank(a) - rank(b) || (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || a.name.length - b.name.length).slice(0, 40);
     }
     destList.innerHTML = L.map((b, i) => `<button data-i="${i}"><b>${b.name}</b><span>${b.sub || ''} · 지금 ${fmtDist(len(sub(b.p, ship.p)))}</span></button>`).join('') || '<div class="l" style="color:var(--gd);font-size:11px">찾는 천체가 없어요</div>';
-    destList.querySelectorAll('button').forEach((el) => { el.onclick = () => { const b = L[Number(el.dataset.i)]; destBox.hidden = true; setTarget(b); ship.auto = true; $('.b-auto').classList.add('on'); }; });
+    destList.querySelectorAll('button').forEach((el) => { el.onclick = () => { const b = L[Number(el.dataset.i)]; destBox.hidden = true; go(b); }; });
   }
   destIn.addEventListener('input', renderDest);
   destIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') destList.querySelector('button')?.click(); if (e.key === 'Escape') destBox.hidden = true; });
@@ -448,13 +449,15 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   // ── 이름표 ──
   const labs = $('.fl-labs');
   const labPool = [];
-  for (let i = 0; i < 22; i++) { const el = document.createElement('div'); el.className = 'fl-lab'; el.style.opacity = '0'; labs.appendChild(el); labPool.push({ el, b: null }); el.addEventListener('click', () => { const L = labPool[i]; if (L.b) { setTarget(L.b); } }); }
+  for (let i = 0; i < 22; i++) { const el = document.createElement('div'); el.className = 'fl-lab'; el.style.opacity = '0'; labs.appendChild(el); labPool.push({ el, b: null }); el.addEventListener('click', () => { const L = labPool[i]; if (L.b) go(L.b); }); }
   let shown = []; // 이번 프레임 화면에 보이는 이름 [x, y, b]
   function pick(x, y) {
     let best = null, bd = 34;
     for (const [sx, sy, b] of shown) { const d = Math.hypot(sx - x, sy - y); if (d < bd) { bd = d; best = b; } }
-    if (best) setTarget(best);
+    if (best) go(best);
   }
+  // 목적지로 자동 비행 시작
+  function go(b) { setTarget(b); ship.auto = true; ship.lookGoal = null; $('.b-auto').classList.add('on'); }
 
   // ── 우주선 모형 (3인칭에서 보임, 길이 약 1.6 장면 단위) ──
   const craft = new THREE.Group(); craft.visible = false; scene.add(craft);
@@ -521,16 +524,36 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   function frame(now) {
     if (dead) return;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    // 키보드
-    const kr = dt * 1.2;
-    if (keys.has('ArrowLeft') || keys.has('KeyA')) { rot(AX.y, kr); view.turn += kr; }
-    if (keys.has('ArrowRight') || keys.has('KeyD')) { rot(AX.y, -kr); view.turn -= kr; }
-    if (keys.has('ArrowUp')) rot(AX.x, kr);
-    if (keys.has('ArrowDown')) rot(AX.x, -kr);
-    if (keys.has('KeyQ')) rot(AX.z, kr);
-    if (keys.has('KeyE')) rot(AX.z, -kr);
+    // ── 회전: 키보드·드래그가 쌓은 회전을 부드럽게 반영(관성) ──
+    const kr = 1.3 * dt;
+    if (keys.has('ArrowLeft') || keys.has('KeyA')) steer.yaw += kr;
+    if (keys.has('ArrowRight') || keys.has('KeyD')) steer.yaw -= kr;
+    if (keys.has('ArrowUp')) steer.pitch += kr;
+    if (keys.has('ArrowDown')) steer.pitch -= kr;
+    const rolling = keys.has('KeyQ') || keys.has('KeyE');
+    if (keys.has('KeyQ')) steer.roll += kr;
+    if (keys.has('KeyE')) steer.roll -= kr;
     if (keys.has('KeyW')) setThr(ship.thr + dt * 0.12);
     if (keys.has('KeyS')) setThr(ship.thr - dt * 0.12);
+    {
+      const a = Math.min(1, dt * 7);
+      const y = steer.yaw * a, p = steer.pitch * a, r = steer.roll * a;
+      steer.yaw -= y; steer.pitch -= p; steer.roll -= r;
+      if (y) rot(AX.y, y); if (p) rot(AX.x, p); if (r) rot(AX.z, r);
+      view.turn += y;
+    }
+    // 기준 '위' 방향: 태양계 안은 황도 북쪽, 밖은 은하 북쪽 — 손을 떼면 천천히 수평을 되찾아 덜 어지럽게
+    const refUp = len(ship.p) < 2000 * AU ? eclN : NGP;
+    const f0 = fwd();
+    if (!rolling && Math.abs(steer.roll) < 1e-3) {
+      const dot = refUp[0] * f0[0] + refUp[1] * f0[1] + refUp[2] * f0[2];
+      const du = [refUp[0] - f0[0] * dot, refUp[1] - f0[1] * dot, refUp[2] - f0[2] * dot];
+      if (len(du) > 0.25) {
+        const u = norm(du), upNow = tmp.set(0, 1, 0).applyQuaternion(ship.q).toArray();
+        const c = cross(upNow, u), ang = Math.atan2(c[0] * f0[0] + c[1] * f0[1] + c[2] * f0[2], upNow[0] * u[0] + upNow[1] * u[1] + upNow[2] * u[2]);
+        rot(AX.z, -ang * Math.min(1, dt * 1.2));
+      }
+    }
 
     // 가장 가까운 표면(충돌 방지·속도 제한)
     let dNear = Infinity, bNear = null;
@@ -548,28 +571,42 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     }
     nearInfo = { d: dNear, b: bNear };
 
-    // 속도
-    let want = thrToV(ship.thr);
+    // ── 목표 속도 ──
+    let want = thrToV(ship.thr), moveDir = fwd(), left = Infinity;
     if (ship.auto && ship.target) {
-      const tp = ship.target.p, dir = norm(sub(tp, ship.p));
-      const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(0, 1, 0).applyQuaternion(ship.q)));
-      ship.q.slerp(goal, Math.min(1, dt * 2.2));
+      const tp = ship.target.p, toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
+      // 기수: 최대 초당 1.6rad로 목적지 쪽으로(위 방향은 기준 '위'에 맞춰 뒤틀리지 않게)
+      const upV = Math.abs(dir[0] * refUp[0] + dir[1] * refUp[1] + dir[2] * refUp[2]) > 0.98 ? tmp.set(0, 1, 0).applyQuaternion(ship.q).clone() : new THREE.Vector3(...refUp);
+      const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), upV));
+      ship.q.rotateTowards(goal, 1.6 * dt);
       const f = fwd(), cosA = f[0] * dir[0] + f[1] * dir[1] + f[2] * dir[2];
-      const left = len(sub(tp, ship.p)) - stopDist(ship.target);
-      want = cosA > 0.96 ? Math.max(30, left * 1.5) : 0;
-      if (left < Math.max(stopDist(ship.target) * 0.03, 50)) {
+      left = dist - stopDist(ship.target);
+      // 기수가 맞을수록 빠르게(돌아서는 동안은 천천히), 남은 거리에 비례해 감속 → 반드시 그 자리에 멈춤
+      const align = Math.max(0, (cosA - 0.4) / 0.6) ** 2;
+      want = Math.max(20, left * 1.3) * align;
+      moveDir = dir; // 실제 이동은 목적지 쪽으로(옆으로 새지 않게)
+      if (left < Math.max(stopDist(ship.target) * 0.02, 20)) {
         ship.auto = false; want = 0; ship.v = 0; $('.b-auto').classList.remove('on'); thrIn.value = '0'; ship.thr = 0;
         if (ship.target.view) { ship.lookGoal = ship.target.view; ship.target = bodies.find((b) => b.p === ship.target.view) || null; } // 도착하면 볼 곳으로 고개 돌리기
         toast(`${ship.target.name} 도착${ship.target.sub ? ' · ' + ship.target.sub : ''}`);
       }
     }
     if (view.boost || keys.has('ShiftLeft') || keys.has('ShiftRight')) want *= 10;
+    // ── 속도: 로그로 부드럽게(초당 최대 2.2자리씩 가속, 6자리씩 감속) — 순간이동처럼 튀지 않게 ──
+    {
+      const lv = Math.log10(Math.max(ship.v, 1)), lw = Math.log10(Math.max(want, 1));
+      const nl = lv + Math.max(-6 * dt, Math.min(2.2 * dt, lw - lv));
+      ship.v = want < 1 && nl < 0.5 ? 0 : Math.pow(10, nl);
+    }
     // 가까운 표면 앞에선 저절로 감속(부딪히지 않게) — 별은 아주 가까울 때(0.05광년 안)만
     const dCap = bNear && bNear.si != null && dNear > 0.05 * LY ? Infinity : dNear;
-    want = Math.min(want, Math.max(20, dCap * 1.2));
-    ship.v = ship.v + (want - ship.v) * Math.min(1, dt * 3);
-    if (want === 0 && ship.v < 1) ship.v = 0;
-    if (ship.v > 0) { const f = fwd(); ship.p = [ship.p[0] + f[0] * ship.v * dt, ship.p[1] + f[1] * ship.v * dt, ship.p[2] + f[2] * ship.v * dt]; }
+    ship.v = Math.min(ship.v, Math.max(20, dCap * 1.2));
+    if (ship.auto) ship.v = Math.min(ship.v, Math.max(20, left * 2)); // 목적지를 지나치지 않게
+    // 이동 방향은 기수(또는 목적지) 쪽으로 서서히 — 급회전해도 살짝 미끄러지듯
+    const vd = ship.vd || (ship.vd = fwd());
+    const k = Math.min(1, dt * (ship.auto ? 6 : 3));
+    ship.vd = norm([vd[0] + (moveDir[0] - vd[0]) * k, vd[1] + (moveDir[1] - vd[1]) * k, vd[2] + (moveDir[2] - vd[2]) * k]);
+    if (ship.v > 0) ship.p = [ship.p[0] + ship.vd[0] * ship.v * dt, ship.p[1] + ship.vd[1] * ship.v * dt, ship.p[2] + ship.vd[2] * ship.v * dt];
     // 그래도 표면 안으로 들어갔으면 밖으로
     for (const b of bodies) {
       if (b.kind !== 'planet' && b.kind !== 'sun') continue;
