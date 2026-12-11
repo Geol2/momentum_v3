@@ -128,7 +128,7 @@ const CSS = `
 .mp-pork[hidden]{display:none}
 `
 
-export function openMission(host, { onClose } = {}) {
+export function openMission(host, { onClose, from = '지구', to = '화성' } = {}) {
   if (!document.getElementById('mp-style')) { const s = document.createElement('style'); s.id = 'mp-style'; s.textContent = CSS; document.head.appendChild(s) }
   const S = makeShell(host, 'plan', onClose)
   const { scene, st } = S
@@ -193,7 +193,7 @@ export function openMission(host, { onClose } = {}) {
   // ── UI: 모드 · 출발/도착 · 포크찹 ──
   const bar = S.bar
   const mkSel = (opts, val) => { const s = document.createElement('select'); s.className = 'mp-sel'; s.innerHTML = opts.map((o) => `<option${o === val ? ' selected' : ''}>${o}</option>`).join(''); bar.appendChild(s); return s }
-  const selFrom = mkSel(PL, '지구'), selTo = mkSel(PL, '화성')
+  const selFrom = mkSel(PL, PL.includes(from) ? from : '지구'), selTo = mkSel(PL, PL.includes(to) && to !== from ? to : (from === '화성' ? '지구' : '화성'))
   const goBtn = S.button('출발일 찾기', () => runPork())
   const asSel = document.createElement('select'); asSel.className = 'mp-sel'
   asSel.innerHTML = '<option value="">스윙바이 예시…</option>' + ASSISTS.map((a) => `<option value="${a.id}">${a.name}</option>`).join('')

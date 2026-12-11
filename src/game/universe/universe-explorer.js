@@ -1023,7 +1023,7 @@ export function mountUniverseExplorer(container, opts = {}) {
   const menuBtn = document.createElement('button');
   menuBtn.className = 'mu-menu'; menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', '메뉴 열기');
   const tools = document.createElement('div'); tools.className = 'mu-tools';
-  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-multi', '멀티버스'], ['.mu-ship', '우주선 타기'], ['.mu-more', 'Gaia 별'], ['.mu-trip', '탐사선 여행'], ['.mu-plan', '비행 계획'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
+  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-ship', '3D 우주(우주선)'], ['.mu-more', 'Gaia 별'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
   for (const [sel, lab] of TOOL_LABEL) { const b = root.querySelector(sel); if (!b) continue; b.dataset.label = lab; tools.appendChild(b); }
   root.querySelector('.mu-close').after(menuBtn, tools);
   const setMenu = (open) => { tools.classList.toggle('open', open); menuBtn.classList.toggle('on', open); menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기'); if (open) menuBtn.classList.remove('ping'); };
@@ -1132,6 +1132,28 @@ export function mountUniverseExplorer(container, opts = {}) {
     } catch (e) { mvView = null; console.error('multiverse', e); toast('멀티버스를 열 수 없어요'); }
   }
   btnMulti.addEventListener('click', () => openMV('horizon'));
+  // 우주선에서 부탁한 기능 열기(가까이 보기·블랙홀·멀티버스·비행 계획·탐사선·오늘의 우주·밤하늘·3D 은하·소리)
+  async function flightAction(kind, a = {}) {
+    if (kind === 'planet3d') openCloseup('openPlanet3D', { name: a.name, date: new Date() });
+    else if (kind === 'solar3d') openCloseup('openSolar3D', { date: new Date() });
+    else if (kind === 'mission') openCloseup('openMission', { from: a.from, to: a.to });
+    else if (kind === 'giant') openCloseup('openGiant3D', { name: a.name, ly: a.ly });
+    else if (kind === 'bh') openBH(a.key || bhTarget(a.name));
+    else if (kind === 'multiverse') openMV('horizon');
+    else if (kind === 'journeys') openTrip(a.id);
+    else if (kind === 'today') showToday();
+    else if (kind === 'sky') btnSky.click();
+    else if (kind === 'g3') open3D();
+    else if (kind === 'sound') $('.mu-snd').click();
+    else if (kind === 'system3d') {
+      const feat = world.systems.find((q) => q.sys.name === a.name || q.sys.catalog === a.name);
+      let sys = feat?.sys;
+      if (!sys) {
+        try { const rows = catalog?.rows || await fetch(catalogUrl).then((r) => r.json()); const row = rows.find((r) => r[0] === a.name); if (row) sys = catalogToSystem(row); } catch { /* */ }
+      }
+      if (sys) openCloseup('openSystem3D', { sys, startDate: new Date() }); else toast('이 행성계 자료를 찾지 못했어요');
+    }
+  }
   // 우주선 타기(조종석 3D) — 다른 별 근처에 와 있으면 거기서 출발
   let flView = null;
   $('.mu-ship').addEventListener('click', async () => {
@@ -1144,13 +1166,15 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (paused) cancelAnimationFrame(raf);
       // 이번에 '찾기'·워프로 다른 곳에 가 있으면 거기서, 아니면 지난번 세워 둔 자리에서 이어서
       const start = visited && visited.t > lastFlightClose && awayFromSun() ? hereName() : null;
-      flView = openFlight(root, { world, start, onClose: (info) => {
+      flView = openFlight(root, { world, start, onAction: flightAction, onExit: () => close(), onClose: (info) => {
         flView = null; lastFlightClose = performance.now();
         if (info) { parked = info; showShip(info); }
         if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); }
       } });
     } catch (e) { flView = null; console.error('flight', e); toast('우주선을 띄울 수 없어요'); }
   });
+  // 우주 화면은 3D 우주선으로 시작(2D 지도는 우주선의 [지도] 버튼으로)
+  setTimeout(() => { if (!destroyed && !flView) $('.mu-ship').click(); }, 0);
   // 블랙홀 체험
   let bhView = null;
   // 가까이 보기(행성계 3D · 인공위성 생김새)
@@ -1279,10 +1303,10 @@ export function mountUniverseExplorer(container, opts = {}) {
   }
   // ── 3D 은하: 처음부터 항상 보이는 버튼 (지금 보는 단계에 맞는 곳에서 열림) ──
   {
-    const q = document.createElement('button'); q.className = 'mu-q3'; q.textContent = '3D'; q.setAttribute('aria-label', '3D 은하 보기');
+    const q = document.createElement('button'); q.className = 'mu-q3'; q.textContent = '3D'; q.setAttribute('aria-label', '3D 우주로(우주선)');
     root.querySelector('.mu-close').after(q);
-    // 태양계 단계(지구~태양권)에서는 태양계 3D, 그 밖은 3D 은하
-    q.addEventListener('click', () => { if (s > 8.6 && s < 16.5 && !focus && !awayFromSun()) openCloseup('openSolar3D', { date: simDate() }); else open3D(); });
+    // 우주 화면의 기본은 3D 우주선 — 지도에서 이 버튼으로 다시 3D로
+    q.addEventListener('click', () => $('.mu-ship').click());
   }
   $('.mu-go-home').addEventListener('click', () => { ui.modal.hidden = true; $('.mu-home').click(); });
   $('.mu-stay').addEventListener('click', () => { ui.modal.hidden = true; });
@@ -1438,9 +1462,9 @@ export function mountUniverseExplorer(container, opts = {}) {
     if (s > 10.5 || focus) loadCatalogs();
     btn3d.hidden = false;
     btnSky.hidden = s > 12.5;
-    btnTrip.hidden = s < 10.5 || s > 17.5;
+    btnTrip.hidden = true; // 탐사선 여행 → 우주선 메뉴 '탐사선 따라가기'로 합침
     btnMore.hidden = s < 16.5 || s > 21.8;
-    btnMulti.hidden = s < 26.6; // 관측 가능한 우주 끝까지 나왔을 때만
+    btnMulti.hidden = true; // 멀티버스 → 우주선으로 우주 끝까지 가면
     let idx = 0;
     for (let i = 0; i < LEVELS.length; i++) if (s >= LEVELS[i].at) idx = i;
     // 지구에서 멀리 벗어나 있으면 지구·달 단계 설명 대신 태양계 단계로
@@ -2520,6 +2544,7 @@ export function mountUniverseExplorer(container, opts = {}) {
 
   // ───────────── 루프 ─────────────
   function frame(now) {
+    if (flView) { raf = 0; return; } // 3D 우주선이 메인으로 떠 있는 동안 2D 지도는 쉼
     // 움직임이 없고 2.5초간 손대지 않았으면 초당 약 15장만 그림
     const moving = pointers.size > 0 || zoomVel || Math.abs(targetS - s) > 1e-3 || (Math.abs(spin.vx) + Math.abs(spin.vy)) > 1e-5
       || (Math.abs(panVel[0]) + Math.abs(panVel[1])) > 0 || (focus && Math.abs((focus.on ? 1 : 0) - focus.blend) > 0.01) || !!warping || !!anchor;

@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { glowTexture } from './closeup.js';
 import { makeShipModel } from './ship-model.js';
 import { loadShip, saveShip, shipOnMap } from './flight-state.js';
+import { PROBES, probeDistanceAU } from './outer.js';
+import { MISSIONS } from './journeys.js';
 import { planetPositions } from './planets.js';
 import skyUrl from './sky-catalog.json?url';
 import exoUrl from './exo-catalog.json?url';
@@ -96,6 +98,15 @@ const CSS = `
 .fl-wide{position:absolute;top:56px;right:10px;width:38px;height:38px;z-index:4;border:1px solid var(--g2);background:rgba(1,22,11,.82);color:var(--g);font:inherit;font-weight:700;font-size:15px;cursor:pointer}
 .fl-root.clean .fl-info,.fl-root.clean .fl-bar,.fl-root.clean .fl-canopy{display:none}
 .fl-root.clean .fl-wide{background:rgba(61,255,143,.3)}
+.fl-mbtn{position:absolute;top:102px;right:10px;width:38px;height:38px;z-index:4;border:1px solid var(--g2);background:rgba(1,22,11,.82);color:var(--g);font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+.fl-menu{position:absolute;top:102px;right:54px;z-index:6;display:flex;flex-direction:column;gap:4px;padding:8px;min-width:190px;max-height:70%;overflow:auto}
+.fl-menu button{text-align:left;border:1px solid var(--g3);background:rgba(1,22,11,.85);color:var(--g);font:inherit;font-size:11.5px;padding:8px 10px;cursor:pointer}
+.fl-menu button small{display:block;color:var(--gd);font-size:9.5px;margin-top:1px}
+.fl-menu .h{color:var(--gd);font-size:10px;margin:4px 2px 0}
+.fl-act{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;flex-basis:100%}
+.fl-act:empty{display:none}
+.fl-act button{border-color:#ffe27a!important;color:#ffe27a!important}
+.fl-root.clean .fl-mbtn,.fl-root.clean .fl-menu{display:none}
 .fl-bar{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;
   padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(1,8,5,.95) 45%)}
 .fl-bar button,.fl-close,.fl-dest button{border:1px solid var(--g2);background:rgba(1,22,11,.82);color:var(--g);font-family:inherit;font-weight:700;font-size:11px;cursor:pointer;
@@ -150,18 +161,27 @@ void main(){ vec3 n=normalize(vN); float l=max(dot(n,uSun),0.0); vec3 c=texture2
  * @param opts.world ux-world 자료(왜소은하·은하단 목록을 씀)
  * @param opts.start 시작할 천체 이름(없으면 지구 옆)
  */
-export function openFlight(host, { world = null, start = null, onClose } = {}) {
+const GIANTS = new Set(['스티븐슨 2-18', 'UY 방패자리', '에타 카리나이', '베텔게우스', 'VY 큰개자리']);
+const BH_KEY = { '우리은하 중심': 'sgra', '안드로메다 은하': 'm31', '대마젤란 은하': 'lmc', '오메가 센타우리': 'omegacen' };
+
+/**
+ * @param opts.onAction (종류, 자료) — 가까이 보기·블랙홀·멀티버스·비행 계획·오늘의 우주 등 우주 화면의 다른 기능을 열어 달라고 부탁
+ * @param opts.onExit 우주 화면 전체 닫기(✕)
+ * @param opts.onClose 우주선에서 내려 지도로(정보: 지도 위치)
+ */
+export function openFlight(host, { world = null, start = null, onClose, onAction = null, onExit = null } = {}) {
   if (!document.getElementById('fl-style')) { const st = document.createElement('style'); st.id = 'fl-style'; st.textContent = CSS; document.head.appendChild(st); }
   const root = document.createElement('div');
   root.className = 'fl-root';
   root.innerHTML = `${CANOPY}<div class="fl-labs"></div><div class="fl-ret"></div><div class="fl-arrow" hidden></div>
     <div class="fl-info mu-frame"><h3>우주선 · 조종석</h3><div class="l l1"></div><div class="l l2"></div><div class="l l3"></div></div>
-    <button class="fl-close mu-frame" aria-label="닫기">✕</button><button class="fl-wide" aria-label="화면 넓게 보기" title="정보·버튼 숨기고 넓게 보기">⤢</button>
+    <button class="fl-close mu-frame" aria-label="닫기">✕</button><button class="fl-wide" aria-label="화면 넓게 보기" title="정보·버튼 숨기고 넓게 보기">⤢</button><button class="fl-mbtn" aria-label="메뉴">≡</button><div class="fl-menu mu-frame" hidden></div>
     <div class="fl-toast mu-frame"></div>
     <div class="fl-dest mu-frame" hidden><input type="search" placeholder="목적지 (예: 화성, 시리우스, 안드로메다, 트라피스트)" autocomplete="off"><div class="list"></div></div>
     <div class="fl-bar">
       <label class="fl-thr">속도 <input type="range" min="0" max="1000" value="0" aria-label="속도"> <span class="thr-v"></span></label>
-      <button class="b-dest">목적지</button><button class="b-auto">자동 비행</button><button class="b-stop">멈춤</button><button class="b-home">지구로</button><button class="b-view">3인칭</button><button class="b-boost">부스트</button>
+      <div class="fl-act"></div>
+      <button class="b-dest">목적지</button><button class="b-auto">자동 비행</button><button class="b-stop">멈춤</button><button class="b-home">지구로</button><button class="b-view">3인칭</button><button class="b-boost">부스트</button><button class="b-map">지도</button>
     </div>`;
   host.appendChild(root);
   const $ = (q) => root.querySelector(q);
@@ -254,15 +274,48 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     }
     return out;
   }
-  const clouds = []; // { pts, unit(m: 점 하나가 대표하는 크기), near(m: 이보다 가까우면 흐려짐) }
+  const clouds = []; // { pts, unit(m: 점 하나가 대표하는 크기), near(m: 이보다 가까우면 흐려짐), off(숨김) }
   function addCloud(list, unit, near, bright = 1) {
     const g = makePoints(list.length, 1);
     list.forEach(([p, c], i) => { g.P.set(p, i * 3); g.col.set(c, i * 3); });
     g.geo.attributes.color.needsUpdate = true;
-    clouds.push({ g, unit, near, bright });
+    const c = { g, unit, near, bright, off: false };
+    clouds.push(c);
+    return c;
+  }
+  // 은하 원반 그림(나선 팔·중심 팽대부·분홍 별 탄생 구역) — 점만으로는 가까이 가면 듬성듬성해 보여서, 매끈한 빛 원반을 깔아 둠
+  function galaxyTexture({ arms = 2, seed = 1, tint = [230, 225, 255], twist = 3.4 } = {}) {
+    let sd = seed >>> 0; const rnd = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const N = 1024, c = document.createElement('canvas'); c.width = c.height = N;
+    const g = c.getContext('2d'); g.globalCompositeOperation = 'lighter';
+    const C = N / 2, blob = (x, y, r, col, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
+    blob(C, C, C * 0.95, `${tint.join(',')}`, 0.08); // 희미한 원반
+    for (let i = 0; i < 2600; i++) { // 나선 팔
+      const t = 0.06 + Math.pow(rnd(), 0.75) * 0.92, arm = Math.floor(rnd() * arms);
+      const ang = Math.log(t * 10 + 1) * twist + (arm / arms) * Math.PI * 2 + (rnd() - 0.5) * 0.42;
+      const rr = t * C * 0.96 + (rnd() - 0.5) * C * 0.05;
+      const x = C + Math.cos(ang) * rr, y = C - Math.sin(ang) * rr; // 그림 y는 아래로 — 점 구름과 같은 방향으로 돌게
+      const pink = rnd() < 0.06;
+      blob(x, y, (4 + rnd() * 14) * (0.5 + t), pink ? '255,120,170' : t > 0.45 ? '170,195,255' : '255,230,200', pink ? 0.35 : 0.07 + rnd() * 0.06);
+    }
+    blob(C, C, C * 0.32, '255,225,180', 0.4); blob(C, C, C * 0.12, '255,245,225', 0.6); // 팽대부
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return t;
+  }
+  const disks = []; // { mesh, c(중심), n(법선), r }
+  const diskGeo = new THREE.PlaneGeometry(2, 2);
+  function addDisk(center, normal, radius, opts, bright = 1) {
+    const tex = galaxyTexture(opts);
+    const mesh = new THREE.Mesh(diskGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: bright, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    // 점 구름(galaxyCloud)과 같은 기준 축 → 나선 팔이 겹쳐 보이게
+    const u = norm(cross(normal, Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), w = cross(normal, u);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...u), new THREE.Vector3(...w), new THREE.Vector3(...normal)));
+    mesh.renderOrder = 0; mesh.frustumCulled = false; scene.add(mesh);
+    disks.push({ mesh, c: center, n: normal, r: radius, bright });
   }
   // 은하 원반이 기울어 보이도록 GC 쪽 원반을 실제 은하면에 — 태양은 그 안 2.67만 광년 자리
   addCloud(galaxyCloud(26000, GC, NGP, 50000 * LY, { seed: 7, avoid: [[0, 0, 0], 1200 * LY] }), 350 * LY, 2500 * LY, 1);
+  addDisk(GC, NGP, 52000 * LY, { arms: 4, seed: 11, tint: [255, 230, 200], twist: 3.4 }, 0.85);
   const LG = [
     { name: '안드로메다 은하', ra: 10.685, dec: 41.269, ly: 2.537e6, r: 110000, n: 9000, tilt: [0.5, 0.2], sub: '이웃 큰 나선은하 · 약 45억 년 뒤 우리은하와 합쳐져요' },
     { name: '삼각형자리 은하', ra: 23.462, dec: 30.66, ly: 2.73e6, r: 30000, n: 3000, tilt: [-0.3, 0.6], sub: '국부은하군 세 번째로 큰 나선은하' },
@@ -272,7 +325,9 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   for (const g of LG) {
     const c = eq(g.ra, g.dec, g.ly * LY);
     const nrm = norm([Math.cos(g.tilt[0]) * Math.cos(g.tilt[1]), Math.sin(g.tilt[0]) * Math.cos(g.tilt[1]), Math.sin(g.tilt[1])]);
-    addCloud(galaxyCloud(g.n, c, nrm, g.r * LY, { seed: g.n + 3, arms: g.arms || 2, tint: [0.92, 0.9, 1] }), (g.r * LY) / 40, (g.r * LY) / 30, 1);
+    g.c = c; g.nrm = nrm;
+    g.low = addCloud(galaxyCloud(g.n, c, nrm, g.r * LY, { seed: g.n + 3, arms: g.arms || 2, tint: [0.92, 0.9, 1] }), (g.r * LY) / 40, (g.r * LY) / 30, 1);
+    addDisk(c, nrm, g.r * LY * 1.04, { arms: g.arms || 2, seed: g.n + 5 }, g.arms === 1 ? 0.6 : 0.9);
     bodies.push({ name: g.name, kind: 'galaxy', big: true, p: c, r: g.r * LY, sub: `${bigKo(g.ly)}광년 · ${g.sub}` });
   }
   bodies.push({ name: '우리은하 중심', kind: 'galaxy', p: GC, r: 1500 * LY, sub: '궁수자리 A* 블랙홀(태양 질량 430만 배) · 태양에서 2.67만 광년' });
@@ -291,8 +346,13 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   }
   // 왜소은하·은하단·거대 구조 (ux-world 자료)
   for (const d of world?.lgDwarfs || []) if (d.ra != null) bodies.push({ name: d.name, kind: 'galaxy', p: eq(d.ra, d.dec, d.ly * LY), r: 2000 * LY, sub: `${bigKo(d.ly)}광년 · ${d.desc}` });
-  for (const d of world?.deepSpace || []) if (d.ra != null && d.kind !== 'void') bodies.push({ name: d.name, kind: 'deep', p: eq(d.ra, d.dec, d.mly * MLY), r: (DEEP_R[d.kind] || 1) * MLY, sub: `${DEEP_KO[d.kind] || '천체'} · ${bigKo(d.mly * 1e6)}광년 · ${d.desc.replace(/ · 탭하면.*$/, '')}` });
+  for (const d of world?.deepSpace || []) if (d.ra != null && d.kind !== 'void') bodies.push({ name: d.name, kind: 'deep', bh: d.kind === 'bh', p: eq(d.ra, d.dec, d.mly * MLY), r: (DEEP_R[d.kind] || 1) * MLY, sub: `${DEEP_KO[d.kind] || '천체'} · ${bigKo(d.mly * 1e6)}광년 · ${d.desc.replace(/ · 탭하면.*$/, '')}` });
 
+  // 탐사선(보이저·뉴호라이즌스 등) — 지금 방향(적경·적위)과 거리
+  for (const [name, ra, dec, base, rate, desc] of PROBES) {
+    const au = probeDistanceAU(base, rate);
+    bodies.push({ name, kind: 'probe', p: eq(ra, dec, au * AU), r: 5, sub: `태양에서 ${trim(au)} AU · ${desc}` });
+  }
   // 성운·성단·은하 등 반짝이는 덩어리(스프라이트)
   const glowTex = glowTexture([255, 255, 255]);
   disposers.push(() => glowTex.dispose());
@@ -335,7 +395,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     g.geo.attributes.color.needsUpdate = true;
     stars = { g, M, R, names };
     for (const d of sky.dso) {
-      const b = { name: d[0].replace(/ \(.*\)$/, ''), kind: 'dso', p: eq(d[2], d[3], d[4] * LY), r: (DSO_R[d[1]] || 5) * LY, sub: `${trim(d[4])}광년 · ${d[5]}` };
+      const b = { name: d[0].replace(/ \(.*\)$/, ''), kind: 'dso', bh: d[1] === 'bh', ly: d[4], p: eq(d[2], d[3], d[4] * LY), r: (DSO_R[d[1]] || 5) * LY, sub: `${trim(d[4])}광년 · ${d[5]}` };
       bodies.push(b);
       addSprite(b, d[1] === 'neb' ? [255, 120, 160] : d[1] === 'snr' ? [140, 220, 255] : d[1] === 'pn' ? [120, 255, 200] : [255, 235, 200], DSO_R[d[1]] > 0.01 ? 0.75 : 0);
     }
@@ -355,6 +415,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     if (b.kind === 'planet') return b.r * 3.2;
     if (b.kind === 'sun') return b.r * 12;
     if (b.kind === 'star' || b.kind === 'exo') return Math.max(b.r * 40, 0.3 * AU);
+    if (b.kind === 'probe') return 2e5;
     return b.r * 2.6;
   }
   function placeNear(b) {
@@ -451,7 +512,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     if (!ship.target) { toast('목적지를 먼저 골라 주세요 (이름을 탭하거나 목적지 버튼)'); return; }
     ship.auto = !ship.auto; $('.b-auto').classList.toggle('on', ship.auto);
   };
-  function setTarget(b) { ship.target = b; toast(`목적지 · ${b.name} (${fmtDist(len(sub(b.p, ship.p)))})`); }
+  function setTarget(b) { ship.target = b; toast(`목적지 · ${b.name} (${fmtDist(len(sub(b.p, ship.p)))})`); updateActs(); }
 
   // 목적지 목록
   const destBox = $('.fl-dest'), destIn = destBox.querySelector('input'), destList = destBox.querySelector('.list');
@@ -529,6 +590,8 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
   function render(p, R, d) { return [(p[0] - ship.p[0]) / d * R, (p[1] - ship.p[1]) / d * R, (p[2] - ship.p[2]) / d * R]; }
   function frame(now) {
     if (dead) return;
+    // 다른 화면(가까이 보기·블랙홀 등)이 위에 열려 있으면 그리지 않고 기다림
+    if (root.nextElementSibling) { last = now; raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     // ── 회전: 키보드·드래그가 쌓은 회전을 부드럽게 반영(관성) ──
     const kr = 1.3 * dt;
@@ -595,7 +658,9 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       if (left < Math.max(stopDist(ship.target) * 0.02, 20)) {
         ship.auto = false; want = 0; ship.v = 0; $('.b-auto').classList.remove('on'); thrIn.value = '0'; ship.thr = 0;
         if (ship.target.view) { ship.lookGoal = ship.target.view; ship.target = bodies.find((b) => b.p === ship.target.view) || null; } // 도착하면 볼 곳으로 고개 돌리기
-        toast(`${ship.target.name} 도착${ship.target.sub ? ' · ' + ship.target.sub : ''}`);
+        if (route && route.steps[route.i]?.b === ship.target) routeArrived();
+        else toast(`${ship.target.name} 도착${ship.target.sub ? ' · ' + ship.target.sub : ''}`);
+        updateActs();
       }
     }
     if (view.boost || keys.has('ShiftLeft') || keys.has('ShiftRight')) want *= 10;
@@ -688,9 +753,29 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
         b.sprite.material.opacity = b.spriteA * fade * (d < b.r * 0.6 ? d / (b.r * 0.6) : 1);
       }
     }
+    // 가까운 큰 은하는 점을 훨씬 많이(가까이 가도 듬성듬성하지 않게), 멀어지면 다시 가볍게
+    for (const g of LG) {
+      const d = len(sub(g.c, ship.p)) / (g.r * LY);
+      if (d < 5 && !g.hi) g.hi = addCloud(galaxyCloud(Math.min(60000, g.n * 8), g.c, g.nrm, g.r * LY, { seed: g.n + 3, arms: g.arms || 2, tint: [0.92, 0.9, 1] }), (g.r * LY) / 130, (g.r * LY) / 200, 0.9);
+      const useHi = !!g.hi && d < (g.hiOn ? 7 : 5);
+      g.hiOn = useHi;
+      if (g.hi) { g.hi.off = !useHi; g.hi.g.pts.visible = useHi; }
+      g.low.off = useHi; g.low.g.pts.visible = !useHi;
+    }
+    // 은하 원반: 카메라 기준으로 같은 비율로 줄여 그림(겉모습은 그대로). 원반 면 바로 위·안에선 옆으로 선처럼 보이지 않게 흐리게
+    for (const dk of disks) {
+      const v = sub(dk.c, ship.p), d = Math.max(len(v), 1), R = comp(d), k = R / d;
+      dk.mesh.position.set(v[0] * k, v[1] * k, v[2] * k); dk.mesh.scale.setScalar(dk.r * k);
+      const h = Math.abs(v[0] * dk.n[0] + v[1] * dk.n[1] + v[2] * dk.n[2]);
+      const inPlane = Math.sqrt(Math.max(0, d * d - h * h)) < dk.r * 1.1;
+      const thin = inPlane ? Math.min(1, Math.max(0, (h - dk.r * 0.015) / (dk.r * 0.08))) : 1;
+      dk.mesh.material.opacity = dk.bright * thin * Math.min(1, d / (dk.r * 0.05));
+      dk.mesh.visible = dk.mesh.material.opacity > 0.01;
+    }
     // 은하 점 구름
     const fp = focalPx();
     for (const c of clouds) {
+      if (c.off) continue;
       const { g } = c, P = g.P;
       for (let i = 0; i < g.n; i++) {
         const dx = P[i * 3] - ship.p[0], dy = P[i * 3 + 1] - ship.p[1], dz = P[i * 3 + 2] - ship.p[2];
@@ -754,6 +839,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
       const d = len(sub(b.p, ship.p));
       let score;
       if (b.kind === 'planet' || b.kind === 'sun') score = d < 200 * AU ? 100 + (b.r / d) * fp : (b.kind === 'sun' && d < 30 * LY ? 50 : -1);
+      else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
       else { const px = (b.r / d) * fp; score = (b.kind === 'deep' || b.kind === 'galaxy' ? px > 6 && px < W * 1.5 : px > 3) ? 20 + Math.min(60, px / 4) - (b.kind === 'deep' ? 15 : 0) : -1; }
       if (b === ship.target) score = 1000;
       if (score > 0) cand.push([score, b]);
@@ -837,6 +923,84 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     $('.thr-v').textContent = ship.auto ? '자동' : fmtSpeed(thrToV(ship.thr));
   }
 
+  // ── 목적지에 따라 할 수 있는 것(가까이 보기·블랙홀·비행 계획·멀티버스…) ──
+  const act = (kind, data) => onAction?.(kind, data);
+  let actSig = '';
+  function updateActs() {
+    const t = ship.target, L = [];
+    if (t) {
+      if (t.kind === 'planet') {
+        L.push([`${t.name} 가까이 보기`, () => act('planet3d', { name: t.name })]);
+        let from = '지구', bd = Infinity;
+        for (const b of bodies) if (b.kind === 'planet' && b !== t) { const d = len(sub(b.p, ship.p)); if (d < bd) { bd = d; from = b.name; } }
+        L.push([`비행 계획 ${from}→${t.name}`, () => act('mission', { from, to: t.name })]);
+      }
+      if (t.kind === 'sun') L.push(['태양계 3D', () => act('solar3d', {})]);
+      if (t.kind === 'exo') L.push(['행성계 3D', () => act('system3d', { name: t.name })]);
+      if (t.bh || BH_KEY[t.name]) L.push(['블랙홀 체험', () => act('bh', { name: t.name, key: BH_KEY[t.name] })]);
+      if (GIANTS.has(t.name)) L.push(['실제 크기 비교 3D', () => act('giant', { name: t.name, ly: t.ly || len(t.p) / LY })]);
+    }
+    if (route) {
+      L.push(['다음 경유지 ▸', () => routeNext()]);
+      L.push(['실제 궤적 재현', () => act('journeys', { id: route.m.id })]);
+      L.push(['따라가기 그만', () => { route = null; updateActs(); }]);
+    }
+    if (len(ship.p) > 4e10 * LY) L.push(['관측 가능한 우주 너머 · 멀티버스로', () => act('multiverse', {})]);
+    const sig = L.map((x) => x[0]).join('|');
+    if (sig === actSig) return; actSig = sig;
+    const box = $('.fl-act'); box.innerHTML = '';
+    for (const [label, fn] of L) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b); }
+  }
+  // 탐사선 따라가기: 실제 탐사선이 들른 행성을 차례로(날짜·사건 안내) → 지금 그 탐사선이 있는 곳까지
+  let route = null;
+  function startRoute(m) {
+    const steps = [];
+    for (const [date, base, text] of m.way) { const b = typeof base === 'string' ? bodies.find((x) => x.name === base) : null; if (b) steps.push({ b, text: `${date} · ${text}` }); }
+    const pb = bodies.find((x) => x.kind === 'probe' && x.name === m.probe);
+    if (pb) steps.push({ b: pb, text: `지금 ${m.probe} — ${pb.sub}` });
+    if (!steps.length) return;
+    route = { m, steps, i: 0 };
+    toast(`${m.name} 따라가기 · 경유지 ${steps.length}곳`);
+    go(steps[0].b);
+  }
+  function routeArrived() {
+    const st = route.steps[route.i];
+    toast(`${route.m.name} · ${st.text}`);
+    if (route.i >= route.steps.length - 1) {
+      const ev = route.m.events || [];
+      ev.slice(-3).forEach(([d, t], k) => setTimeout(() => { if (!dead) toast(`${d} · ${t}`); }, 3200 * (k + 1)));
+      route = null; return;
+    }
+    const cur = route;
+    setTimeout(() => { if (!dead && route === cur) routeNext(); }, 3500);
+  }
+  function routeNext() { if (!route) return; route.i = Math.min(route.i + 1, route.steps.length - 1); go(route.steps[route.i].b); updateActs(); }
+
+  // ── 메뉴(≡): 탐사선 따라가기 · 오늘의 우주 · 밤하늘 · 3D 은하 · 소리 ──
+  const menu = $('.fl-menu');
+  for (const ev of ['pointerdown', 'wheel', 'touchstart']) menu.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  function renderMenu() {
+    const items = [
+      ['h', '탐사선 따라가기'],
+      ...MISSIONS.map((m) => [m.name, () => startRoute(m), m.way.map((w) => (w[1] === 'pluto' ? '명왕성' : w[1])).filter((x) => typeof x === 'string').join(' → ')]),
+      ['h', '우주 화면'],
+      ['오늘의 우주', () => act('today'), '오늘의 천문 사진·뉴스·오늘 밤 하늘'],
+      ['밤하늘', () => act('sky'), '내 위치에서 지금 올려다본 하늘'],
+      ['3D 은하', () => act('g3'), '우리은하·국부은하군 3D 모형'],
+      ['소리 켜기/끄기', () => act('sound'), '펄서·플라스마·블랙홀 소리'],
+      ['지도로 보기', () => destroy(), '2D 우주 지도(우주선 자리 표시)'],
+    ];
+    menu.innerHTML = '';
+    for (const [a, fn, sub2] of items) {
+      if (a === 'h') { const d = document.createElement('div'); d.className = 'h'; d.textContent = fn; menu.appendChild(d); continue; }
+      const b = document.createElement('button'); b.innerHTML = `${a}${sub2 ? `<small>${sub2}</small>` : ''}`;
+      b.onclick = () => { menu.hidden = true; fn(); }; menu.appendChild(b);
+    }
+  }
+  $('.fl-mbtn').onclick = () => { menu.hidden = !menu.hidden; if (!menu.hidden) renderMenu(); };
+  const actT = setInterval(() => { if (!dead) updateActs(); }, 700);
+  disposers.push(() => clearInterval(actT));
+
   raf = requestAnimationFrame(frame);
   function destroy() {
     if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect();
@@ -844,6 +1008,7 @@ export function openFlight(host, { world = null, start = null, onClose } = {}) {
     const st = snapshot(); saveShip(st);
     disposers.forEach((f) => f()); renderer.dispose(); root.remove(); onClose?.({ ...shipOnMap(st), where: whereText() });
   }
-  $('.fl-close').onclick = destroy;
+  $('.fl-close').onclick = () => { destroy(); onExit?.(); };
+  $('.b-map').onclick = destroy;
   return { destroy };
 }
