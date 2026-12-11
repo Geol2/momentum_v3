@@ -20,17 +20,42 @@ const DEBRIS_KO = {
   'cosmos-1408-debris': '코스모스 1408 파편 (2021년 러시아 요격 실험)',
 };
 
-async function fetchGroup(g) {
-  const key = `momentum.tle.${g}`;
+// 캐시: 'active'(위성 1만여 개) 자료는 2MB가 넘어 localStorage(약 5MB, 다른 자료와 공유)에 안 들어가는 일이 잦았음
+// → 매번 다시 받다가 CelesTrak 제한(같은 자료를 2시간 안에 또 받으면 거절/안내문)에 걸려 위성이 통째로 사라지던 것.
+// Cache API에 저장하고, 받은 내용이 실제 궤도 자료(TLE)인지 확인한 뒤에만 저장, 실패하면 오래된 자료라도 씀.
+const isTle = (txt) => typeof txt === 'string' && /(^|\n)1 [ 0-9]{5}/.test(txt);
+const cacheReq = (g) => new Request(`${location.origin}/__tle/${g}`);
+async function readCache(g) {
   try {
-    const c = JSON.parse(localStorage.getItem(key) || 'null');
-    if (c && Date.now() - c.t < CACHE_MS) return c.txt;
-  } catch { /* 저장소 없음 */ }
-  const r = await fetch(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g}&FORMAT=tle`);
-  if (!r.ok) throw new Error(g);
-  const txt = await r.text();
-  try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), txt })); } catch { /* 용량 초과 등 */ }
-  return txt;
+    if (typeof caches !== 'undefined') {
+      const r = await (await caches.open('momentum-tle')).match(cacheReq(g));
+      if (r) return { t: Number(r.headers.get('x-saved')) || 0, txt: await r.text() };
+    }
+  } catch { /* Cache API 없음 */ }
+  try { const c = JSON.parse(localStorage.getItem(`momentum.tle.${g}`) || 'null'); if (c) return c; } catch { /* 저장소 없음 */ }
+  return null;
+}
+async function writeCache(g, txt) {
+  const t = Date.now();
+  try {
+    if (typeof caches !== 'undefined') {
+      await (await caches.open('momentum-tle')).put(cacheReq(g), new Response(txt, { headers: { 'content-type': 'text/plain', 'x-saved': String(t) } }));
+      try { localStorage.removeItem(`momentum.tle.${g}`); } catch { /* */ }
+      return;
+    }
+  } catch { /* Cache API 실패 → localStorage */ }
+  try { localStorage.setItem(`momentum.tle.${g}`, JSON.stringify({ t, txt })); } catch { /* 용량 초과 등 */ }
+}
+async function fetchGroup(g) {
+  const c = await readCache(g);
+  if (c && isTle(c.txt) && Date.now() - c.t < CACHE_MS) return c.txt;
+  try {
+    const r = await fetch(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g}&FORMAT=tle`);
+    const txt = r.ok ? await r.text() : '';
+    if (isTle(txt)) { await writeCache(g, txt); return txt; }
+  } catch { /* 네트워크 실패 */ }
+  if (c && isTle(c.txt)) return c.txt; // 새로 못 받으면 오래된 자료라도(궤도는 며칠 지나도 대략 맞음)
+  throw new Error(g);
 }
 
 export function createSatellites() {
