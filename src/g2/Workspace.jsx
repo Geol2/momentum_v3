@@ -19,6 +19,9 @@ import { parseChatFiles } from './importChats.js'
 import { dateKey } from '../lib/dates.js'
 import ProjectManager, { useProjects } from './ProjectsPanel.jsx'
 
+// 안경 화면 미리보기 칸을 사용자가 닫았는지 기억하는 키 ('open' | 'closed')
+const GLASSES_PANE_KEY = 'g2_glasses_pane'
+
 const MAX_PHOTOS = 6
 // Claude는 긴 변이 1568px를 넘는 사진을 어차피 줄여서 봅니다. 미리 줄이면 업로드가 빠르고
 // 모니터 글자도 충분히 읽힙니다.
@@ -100,7 +103,17 @@ export default function Workspace({
   const [error, setError] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [managing, setManaging] = useState(false)
-  const [showGlasses, setShowGlasses] = useState(false)
+  // 안경 화면(홈 메뉴) 미리보기 칸: 처음엔 펼쳐 둬서 선택 화면부터 보여요. 눈 아이콘으로 닫으면 그 선택을 기억해요.
+  const [showGlasses, setShowGlassesState] = useState(() => {
+    try { return localStorage.getItem(GLASSES_PANE_KEY) !== 'closed' } catch { return true }
+  })
+  const setShowGlasses = useCallback((next) => {
+    setShowGlassesState((prev) => {
+      const v = typeof next === 'function' ? next(prev) : next
+      try { localStorage.setItem(GLASSES_PANE_KEY, v ? 'open' : 'closed') } catch { /* 저장 불가 — 이번만 */ }
+      return v
+    })
+  }, [])
   // 안경 앱이 켜져 있을 때만 오른쪽 안경 화면과 '안경에' 버튼을 보여요(안경 없는 사람은 화면이 넓게).
   // Even 앱 안이면 그 자체로 켜진 것. 눈 아이콘으로 언제든 미리보기는 열 수 있어요.
   const [glassesOnline, setGlassesOnline] = useState(() => isInEvenApp())
