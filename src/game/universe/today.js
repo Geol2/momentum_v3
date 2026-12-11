@@ -1,6 +1,7 @@
 // 오늘의 우주 카드: NASA 오늘의 천문 사진(APOD) · 최신 우주 뉴스(Spaceflight News API) · 오늘 밤 내 하늘
 import { planetPositions } from './planets.js';
 import { moonState, sunDirection } from './astro.js';
+import { APOD_URL, parseApod } from './apod.js';
 
 const D = Math.PI / 180, EPS = 23.4393 * D;
 const gmst = (d) => { const n = d.getTime() / 86400000 + 2440587.5 - 2451545.0; return ((280.46061837 + 360.98564736629 * n) % 360 + 360) % 360; };
@@ -11,11 +12,10 @@ async function cached(key, ms, fn) {
   try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), v })); } catch { /* */ }
   return v;
 }
-const apod = () => cached('momentum.apod', 3 * 3600000, async () => {
-  const r = await fetch('https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY&thumbs=true'); // DEMO_KEY: NASA 공개 체험용 키(비밀 아님)
+const apod = () => cached('momentum.apod.v2', 3 * 3600000, async () => {
+  const r = await fetch(APOD_URL); // 공개 엔드포인트, 키 필요 없음
   if (!r.ok) throw new Error('apod');
-  const j = await r.json();
-  return { title: j.title, date: j.date, text: j.explanation, img: j.media_type === 'image' ? j.url : j.thumbnail_url, copyright: j.copyright, video: j.media_type !== 'image' ? j.url : null };
+  return parseApod(await r.json());
 });
 const news = () => cached('momentum.spacenews', 3600000, async () => {
   const r = await fetch('https://api.spaceflightnewsapi.net/v4/articles/?limit=5&ordering=-published_at');
@@ -78,9 +78,9 @@ export function openToday(host, { loc, onClose } = {}) {
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   apod().then((a) => {
-    wrap.querySelector('.apod').innerHTML = `${a.img ? `<img src="${esc(a.img)}" alt="">` : ''}<div class="cap">${esc(a.title)}</div>
-      <div class="txt">${esc(a.text)}</div><div class="sm">NASA APOD ${esc(a.date)}${a.copyright ? ` · © ${esc(a.copyright.trim())}` : ''} · <a href="https://apod.nasa.gov/apod/astropix.html" target="_blank" rel="noopener">원문 보기</a></div>`;
-  }).catch(() => { wrap.querySelector('.apod').innerHTML = '<div class="sm">오늘의 천문 사진을 불러오지 못했어요 (요청 한도 초과일 수 있어요)</div>'; });
+    wrap.querySelector('.apod').innerHTML = `${a.img ? `<img src="${esc(a.img)}" alt="${esc(a.alt)}">` : ''}${a.video ? `<div class="sm">오늘은 영상이에요 · <a href="${esc(a.video)}" target="_blank" rel="noopener">보러 가기</a></div>` : ''}<div class="cap">${esc(a.title)}</div>
+      <div class="txt">${esc(a.text)}</div><div class="sm">NASA APOD ${esc(a.date)}${a.copyright ? ` · © ${esc(a.copyright.trim())}` : ''} · <a href="${esc(a.link)}" target="_blank" rel="noopener">원문 보기</a></div>`;
+  }).catch(() => { wrap.querySelector('.apod').innerHTML = '<div class="sm">오늘의 천문 사진을 불러오지 못했어요 (NASA 서버 응답이 없거나 막혔을 수 있어요)</div>'; });
   news().then((list) => {
     wrap.querySelector('.news').innerHTML = list.map((n) => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a> <span class="sm">· ${esc(n.site)} · ${new Date(n.at).toLocaleDateString('ko-KR')}</span></li>`).join('');
   }).catch(() => { wrap.querySelector('.news').innerHTML = '<li class="sm">뉴스를 불러오지 못했어요</li>'; });
