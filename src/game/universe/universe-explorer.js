@@ -20,6 +20,7 @@ import { MOONS, PLANET_INFO, moonStates } from './moons.js';
 import { SYSTEMS, exoStates, catalogToSystem, linkFeatured, teffColor } from './exoplanets.js';
 import catalogUrl from './exo-catalog.json?url';
 import skyUrl from './sky-catalog.json?url';
+import { loadShip, shipOnMap } from './flight-state.js';
 import { loadDeepStars, deepSpect, starId, bvRgb } from './deep-stars.js';
 import { createGaiaTiles, bpColorKo } from './gaia-tiles.js';
 import { createSatellites, azKo } from './sats.js';
@@ -880,6 +881,36 @@ export function mountUniverseExplorer(container, opts = {}) {
     clearTimeout(warpHideT); warpHideT = setTimeout(() => { btnWarp.hidden = true; }, 9000);
   }
   let warping = null, arrival = null;
+  // 세워 둔 우주선: 지도 위에 작은 우주선 모양 + 이름 (우주선 타기에서 닫으면 그 자리)
+  let parked = shipOnMap(loadShip()), lastFlightClose = 0;
+  function drawParked() {
+    if (!parked || !Number.isFinite(parked.wx) || flView) return;
+    const [cx0, cy0] = getCam(s), m = mppAt(s);
+    const X = W / 2 + (parked.wx - cx0) / m, Y = H / 2 - (parked.wy - cy0) / m;
+    if (X < -30 || X > W + 30 || Y < -30 || Y > H + 30) return;
+    const g = octx;
+    g.save(); g.translate(X, Y);
+    g.shadowColor = 'rgba(61,255,143,.9)'; g.shadowBlur = 8;
+    g.save(); g.rotate(-parked.ang);
+    g.beginPath(); g.moveTo(10, 0); g.lineTo(-7, 6); g.lineTo(-3, 0); g.lineTo(-7, -6); g.closePath();
+    g.fillStyle = '#eafff2'; g.fill(); g.strokeStyle = '#3dff8f'; g.lineWidth = 1.2; g.stroke();
+    g.restore();
+    g.font = '700 11px "SF Mono",Menlo,Consolas,"Apple SD Gothic Neo","Noto Sans KR",monospace'; g.textAlign = 'center'; g.fillStyle = '#3dff8f';
+    g.fillText('우주선', 0, 22); g.shadowBlur = 0; g.restore(); // 별 이름과 안 겹치게 아래에
+  }
+  // 우주선에서 내렸을 때: 그 자리가 보이게 지도를 옮김
+  function showShip(info) {
+    if (!info || !Number.isFinite(info.wx)) return;
+    if (focus) { exitFocus(); focus = null; }
+    const dEarth = Math.hypot(info.wx, info.wy);
+    let sv;
+    if (dEarth < 2e9) sv = clamp(Math.log10(Math.max(dEarth * 5, 6e7)), S_MIN, 9.2);
+    else if (info.dSun < LY) sv = clamp(Math.log10(Math.max(info.dSun, dEarth) * 2.5), 12.4, 17.3);
+    else sv = clamp(Math.log10(info.dSun * 0.4), 17.4, 26.5);
+    s = targetS = sv;
+    const b = baseCam(s); pan = [info.wx - b[0], info.wy - b[1]]; panVel = [0, 0]; anchor = null;
+    if (info.where) setTimeout(() => toast(`우주선 위치 · ${info.where}`), 600); // 단계 발견 알림 뒤에
+  }
   function drawArrival(time) {
     if (!arrival) return;
     const age = (performance.now() - arrival.t0) / 1000;
@@ -908,7 +939,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     s = targetS = Math.max(tg.s, AWAY_MIN_S); // 다른 별은 이름·점이 또렷이 보이는 배율로
     const b = baseCam(s); pan = [tg.wx - b[0], tg.wy - b[1]]; panVel = [0, 0]; anchor = null;
     arrival = { wx: tg.wx, wy: tg.wy, name: tg.name.replace(/ \(.*\)$/, ''), t0: performance.now() };
-    visited = { wx: arrival.wx, wy: arrival.wy, name: arrival.name };
+    visited = { wx: arrival.wx, wy: arrival.wy, name: arrival.name, t: performance.now() };
   }
   // 다른 별·천체로 날아가 있는지: 화면 가운데가 태양에서 멀면(화면 폭보다, 그리고 0.3광년보다) 그 거리, 아니면 0.
   // 이때는 '이웃 별들·오르트 구름·태양계…' 같은 태양 기준 설명과 태양계 3D를 쓰지 않아요.
@@ -1111,8 +1142,13 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (destroyed) return;
       const paused = !g3;
       if (paused) cancelAnimationFrame(raf);
-      const start = awayFromSun() ? hereName() : null;
-      flView = openFlight(root, { world, start, onClose: () => { flView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
+      // 이번에 '찾기'·워프로 다른 곳에 가 있으면 거기서, 아니면 지난번 세워 둔 자리에서 이어서
+      const start = visited && visited.t > lastFlightClose && awayFromSun() ? hereName() : null;
+      flView = openFlight(root, { world, start, onClose: (info) => {
+        flView = null; lastFlightClose = performance.now();
+        if (info) { parked = info; showShip(info); }
+        if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); }
+      } });
     } catch (e) { flView = null; console.error('flight', e); toast('우주선을 띄울 수 없어요'); }
   });
   // 블랙홀 체험
@@ -2477,6 +2513,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       }
     }
     drawArrival(time);
+    drawParked();
     drawHover(time);
     ctx.globalAlpha = 1;
   }
