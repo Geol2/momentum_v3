@@ -63,6 +63,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     </div>
     <button class="mu-close" aria-label="닫기">✕</button>
     <button class="mu-3d mu-g3" hidden aria-label="3D로 은하 보기">3D</button>
+    <button class="mu-3d mu-ship" aria-label="우주선 타기" title="조종석에 앉아 어디든 직접 날아가 보기">SHIP</button>
     <button class="mu-3d mu-plan" aria-label="비행 계획" title="행성에서 행성으로 — 출발일·연료 계산과 스윙바이">PLAN</button>
     <button class="mu-3d mu-trip" hidden aria-label="탐사선 여행" title="보이저·뉴호라이즌스가 실제로 날아간 길">TRIP</button>
     <button class="mu-3d mu-today" aria-label="오늘의 우주" title="오늘의 천문 사진 · 우주 뉴스 · 오늘 밤 하늘">NEWS</button>
@@ -991,7 +992,7 @@ export function mountUniverseExplorer(container, opts = {}) {
   const menuBtn = document.createElement('button');
   menuBtn.className = 'mu-menu'; menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', '메뉴 열기');
   const tools = document.createElement('div'); tools.className = 'mu-tools';
-  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-multi', '멀티버스'], ['.mu-more', 'Gaia 별'], ['.mu-trip', '탐사선 여행'], ['.mu-plan', '비행 계획'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
+  const TOOL_LABEL = [['.mu-find', ''], ['.mu-g3', '은하 보기'], ['.mu-sky', '밤하늘'], ['.mu-multi', '멀티버스'], ['.mu-ship', '우주선 타기'], ['.mu-more', 'Gaia 별'], ['.mu-trip', '탐사선 여행'], ['.mu-plan', '비행 계획'], ['.mu-today', '오늘의 우주'], ['.mu-snd', '소리']];
   for (const [sel, lab] of TOOL_LABEL) { const b = root.querySelector(sel); if (!b) continue; b.dataset.label = lab; tools.appendChild(b); }
   root.querySelector('.mu-close').after(menuBtn, tools);
   const setMenu = (open) => { tools.classList.toggle('open', open); menuBtn.classList.toggle('on', open); menuBtn.textContent = '≡'; menuBtn.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기'); if (open) menuBtn.classList.remove('ping'); };
@@ -1100,6 +1101,20 @@ export function mountUniverseExplorer(container, opts = {}) {
     } catch (e) { mvView = null; console.error('multiverse', e); toast('멀티버스를 열 수 없어요'); }
   }
   btnMulti.addEventListener('click', () => openMV('horizon'));
+  // 우주선 타기(조종석 3D) — 다른 별 근처에 와 있으면 거기서 출발
+  let flView = null;
+  $('.mu-ship').addEventListener('click', async () => {
+    if (flView) return;
+    flView = 'loading';
+    try {
+      const { openFlight } = await import('./flight.js');
+      if (destroyed) return;
+      const paused = !g3;
+      if (paused) cancelAnimationFrame(raf);
+      const start = awayFromSun() ? hereName() : null;
+      flView = openFlight(root, { world, start, onClose: () => { flView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
+    } catch (e) { flView = null; console.error('flight', e); toast('우주선을 띄울 수 없어요'); }
+  });
   // 블랙홀 체험
   let bhView = null;
   // 가까이 보기(행성계 3D · 인공위성 생김새)
@@ -2525,6 +2540,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     if (g3 && g3 !== 'loading') g3.destroy();
     if (bhView && bhView !== 'loading') bhView.destroy();
     if (mvView && mvView !== 'loading') mvView.destroy();
+    if (flView && flView !== 'loading') flView.destroy();
     if (skyView && skyView !== 'loading') skyView.destroy();
     if (tripView && tripView !== 'loading') tripView.destroy();
     warping?.cancel();

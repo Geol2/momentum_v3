@@ -204,7 +204,7 @@ function buildWorld(seed = 20261109) {
     ['GN-z11', 'far', 189.106, 62.242, 32000, '2016년 당시 가장 먼 은하 · 블랙홀 활동 확인(2024)'],
     ['JADES-GS-z14-0', 'far', 53.083, -27.890, 33800, '2024년 JWST · 빅뱅 2.9억 년 뒤의 은하'],
     ['MoM-z14', 'far', 150.093, 2.273, 33900, '2025년 JWST · 현재 가장 먼 은하 (빅뱅 2.8억 년 뒤)'],
-  ].map(([name, kind, ra, dec, mly, desc]) => ({ name, kind, desc, mly, pos: skyPosM(ra, dec, mly * MLY) }));
+  ].map(([name, kind, ra, dec, mly, desc]) => ({ name, kind, desc, mly, ra, dec, pos: skyPosM(ra, dec, mly * MLY) }));
 
   // 라니아케아
   const laniR = (th) => 270 * MLY * (1 + 0.1 * Math.sin(3 * th + 1) + 0.06 * Math.cos(5 * th));
