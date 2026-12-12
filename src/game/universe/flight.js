@@ -11,6 +11,9 @@ import { loadShip, saveShip, shipOnMap } from './flight-state.js';
 import { PROBES, probeDistanceAU } from './outer.js';
 import { MISSIONS } from './journeys.js';
 import { gstime } from 'satellite.js';
+import { galaxyModels, GAL } from './galaxy3d.js';
+import { loadDeepStars } from './deep-stars.js';
+import galUrl from './galaxies-2mrs.bin?url';
 import moonUrl from './moon-map.webp?url';
 import { planetPositions } from './planets.js';
 import skyUrl from './sky-catalog.json?url';
@@ -151,6 +154,23 @@ const PT_VERT = `attribute float aSize; attribute float aAlpha; attribute vec3 c
 void main(){ vC=color; vA=aAlpha; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_PointSize=aSize*uPR; }`;
 const PT_FRAG = `varying vec3 vC; varying float vA;
 void main(){ float r=length(gl_PointCoord-0.5)*2.0; if(r>1.0) discard; float a=pow(1.0-r,2.2); gl_FragColor=vec4(vC*(0.75+0.6*(1.0-r)),a*vA); }`;
+// GPU에서 거리 압축: 점 위치(광년, 어떤 좌표계든) → uM으로 적도 방향으로 돌리고 우주선 기준 로그 거리로
+// (수십만 개 점을 매 프레임 CPU로 옮기지 않아도 돼서 우리은하·안드로메다를 점 수십만 개로 그릴 수 있음)
+const GPU_HEAD = `uniform vec3 uShip; uniform mat3 uM; uniform float uPR;
+vec3 compressed(vec3 pos, out float d){ vec3 rel = uM * (pos - uShip); d = max(length(rel), 1e-7); return rel / d * (10.0 * (log2(d) * 0.30103 + 15.97594)); }`;
+// 은하 모형 점: size = 점 하나가 대표하는 크기(광년) → 겉보기 픽셀
+const GAL_VERT = `attribute float size; attribute vec3 color; varying vec3 vC; varying float vA; uniform float uFocal, uMin, uMax; uniform vec2 uFade; ${GPU_HEAD}
+void main(){ float d; vec3 p = compressed(position, d); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  float px = size / d * uFocal; float f = clamp(px / uMin, 0.0, 1.0); float fd = uFade.y > 0.0 ? smoothstep(uFade.x, uFade.y, d) : 1.0;
+  vA = (0.35 + 0.65 * f) * fd; vC = color; gl_PointSize = clamp(px, uMin, uMax) * uPR; }`;
+const GAL_FRAG = `varying vec3 vC; varying float vA; uniform float uOpacity;
+void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; float a = smoothstep(0.5, 0.0, r); gl_FragColor = vec4(vC, a * a * uOpacity * vA); }`;
+// 실제 별(맨눈 밖 11만 개): 절대등급 → 우주선 위치에서의 겉보기 등급으로 크기·밝기
+const STAR_VERT = `attribute float absMag; attribute vec3 color; varying vec3 vC; varying float vA; ${GPU_HEAD}
+void main(){ float d; vec3 p = compressed(position, d); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  float m = absMag + 5.0 * log2(d / 32.616) * 0.30103; vA = clamp((8.0 - m) / 3.2, 0.0, 1.0); vC = color;
+  gl_PointSize = clamp((6.8 - m) * 1.15, 1.3, 22.0) * uPR; }`;
+
 // 행성: 실제 태양 방향으로만 밝게(밤쪽은 어둡게)
 const PL_VERT = `varying vec3 vN; varying vec2 vUv; varying vec3 vW; void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal); vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`;
 const PL_FRAG = `uniform sampler2D map; uniform vec3 uSun; uniform float uGain; uniform vec3 uAtm; varying vec3 vN; varying vec2 vUv; varying vec3 vW;
@@ -273,30 +293,6 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     return { geo, pts, pos, col, size, alpha, P: new Float64Array(n * 3), n };
   }
 
-  // 우리은하 모형: 나선 팔 4개 + 막대 + 중심 팽대부, 원반 반지름 5만 광년 (점 하나 = 별 수백만 개 덩어리)
-  function galaxyCloud(n, center, normal, radius, { arms = 4, bulge = 0.15, seed = 1, tint = [1, 0.9, 0.78], avoid = null } = {}) {
-    let s = seed >>> 0; const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const u = norm(cross(normal, Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), w = cross(normal, u);
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      let x, y, z;
-      if (rnd() < bulge) {
-        const rr = Math.pow(rnd(), 2) * radius * 0.14, th = rnd() * Math.PI * 2, ph = Math.acos(2 * rnd() - 1);
-        x = rr * Math.sin(ph) * Math.cos(th); y = rr * Math.sin(ph) * Math.sin(th); z = rr * Math.cos(ph) * 0.6;
-      } else {
-        const t = 0.08 + Math.pow(rnd(), 0.8) * 0.92, arm = Math.floor(rnd() * arms);
-        const ang = Math.log(t * 10 + 1) * 3.4 + (arm / arms) * Math.PI * 2 + (rnd() - 0.5) * 0.55;
-        const rr = t * radius;
-        x = Math.cos(ang) * rr + (rnd() - 0.5) * radius * 0.06; y = Math.sin(ang) * rr + (rnd() - 0.5) * radius * 0.06; z = (rnd() - 0.5) * radius * 0.02 * (1.4 - t);
-      }
-      const p = [center[0] + u[0] * x + w[0] * y + normal[0] * z, center[1] + u[1] * x + w[1] * y + normal[1] * z, center[2] + u[2] * x + w[2] * y + normal[2] * z];
-      if (avoid && len(sub(p, avoid[0])) < avoid[1]) continue; // 태양 바로 옆은 실제 별들이 대신
-      const r = Math.hypot(x, y) / radius;
-      const c = [tint[0] * (1 - r * 0.35) + 0.35 * r * 0.75, tint[1] * (1 - r * 0.25) + 0.25 * r * 0.85, tint[2] * (1 - r * 0.1) + 0.1 * r];
-      out.push([p, c]);
-    }
-    return out;
-  }
   const clouds = []; // { pts, unit(m: 점 하나가 대표하는 크기), near(m: 이보다 가까우면 흐려짐), off(숨김) }
   function addCloud(list, unit, near, bright = 1) {
     const g = makePoints(list.length, 1);
@@ -306,39 +302,68 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     clouds.push(c);
     return c;
   }
-  // 은하 원반 그림(나선 팔·중심 팽대부·분홍 별 탄생 구역) — 점만으로는 가까이 가면 듬성듬성해 보여서, 매끈한 빛 원반을 깔아 둠
-  function galaxyTexture({ arms = 2, seed = 1, tint = [230, 225, 255], twist = 3.4 } = {}) {
-    let sd = seed >>> 0; const rnd = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const N = 1024, c = document.createElement('canvas'); c.width = c.height = N;
-    const g = c.getContext('2d'); g.globalCompositeOperation = 'lighter';
-    const C = N / 2, blob = (x, y, r, col, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
-    blob(C, C, C * 0.95, `${tint.join(',')}`, 0.08); // 희미한 원반
-    for (let i = 0; i < 2600; i++) { // 나선 팔
-      const t = 0.06 + Math.pow(rnd(), 0.75) * 0.92, arm = Math.floor(rnd() * arms);
-      const ang = Math.log(t * 10 + 1) * twist + (arm / arms) * Math.PI * 2 + (rnd() - 0.5) * 0.42;
-      const rr = t * C * 0.96 + (rnd() - 0.5) * C * 0.05;
-      const x = C + Math.cos(ang) * rr, y = C - Math.sin(ang) * rr; // 그림 y는 아래로 — 점 구름과 같은 방향으로 돌게
-      const pink = rnd() < 0.06;
-      blob(x, y, (4 + rnd() * 14) * (0.5 + t), pink ? '255,120,170' : t > 0.45 ? '170,195,255' : '255,230,200', pink ? 0.35 : 0.07 + rnd() * 0.06);
+  // ── 우리은하·국부은하군: 3D 은하 보기와 같은 모형(실제 연구 기반 나선팔 4개·막대·팽대부·먼지띠·중심 분자대) ──
+  const gpuSets = []; // { mat, frame: 'three' | 'eq' }
+  // three 좌표(은하 중심 원점) → 적도 방향 회전 = Tᵀ · (x, -z, y)
+  const T3 = GAL.T, M3E = new THREE.Matrix3().set(
+    T3[0][0], T3[2][0], -T3[1][0],
+    T3[0][1], T3[2][1], -T3[1][1],
+    T3[0][2], T3[2][2], -T3[1][2]);
+  const IDM = new THREE.Matrix3();
+  function gpuPoints(buf, frame, { additive = true, opacity = 1, minPx = 0.6, maxPx = 16, fade = [0, 0] } = {}, order = 1) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.p, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.c, 3));
+    geo.setAttribute('size', new THREE.Float32BufferAttribute(buf.s, 1));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uShip: { value: new THREE.Vector3() }, uM: { value: frame === 'three' ? M3E : IDM }, uPR: { value: PR }, uFocal: { value: 600 }, uMin: { value: minPx }, uMax: { value: maxPx }, uFade: { value: new THREE.Vector2(...fade) }, uOpacity: { value: opacity } },
+      vertexShader: GAL_VERT, fragmentShader: GAL_FRAG, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = order; scene.add(pts);
+    gpuSets.push({ mat, frame });
+    return pts;
+  }
+  {
+    const small = Math.min(innerWidth, innerHeight) < 700 && (navigator.maxTouchPoints || 0) > 0;
+    const G = galaxyModels(small ? 0.55 : 1);
+    // 가까이선 덩어리가 아니라 별처럼 작게(최대 7px), 멀리선 최소 0.9px로 원반이 보이게
+    gpuPoints(G.mw.stars, 'three', { opacity: 0.75, minPx: 0.9, maxPx: 7, fade: [250, 1800] });
+    gpuPoints(G.mw.dust, 'three', { additive: false, opacity: 0.5, minPx: 1.2, maxPx: 26, fade: [250, 1800] }, 2); // 먼지띠는 별 위에 덮어 어둡게
+    gpuPoints(G.m31.stars, 'three', { opacity: 0.8, maxPx: 8 });
+    gpuPoints(G.m31.dust, 'three', { additive: false, opacity: 0.45, maxPx: 40 }, 2);
+    gpuPoints(G.m33.stars, 'three', { opacity: 0.85 }); gpuPoints(G.lmc.stars, 'three', { opacity: 0.9 }); gpuPoints(G.smc.stars, 'three', { opacity: 0.85 });
+  }
+  // 맨눈 밖의 실제 별 약 11만 개(AT-HYG·Gaia) — 다가가면 하나하나 밝아짐
+  loadDeepStars().then((d) => {
+    if (dead) return;
+    const N = d.N, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), am = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const e = eq(d.ra[i], d.dec[i], d.ly[i]); pos.set(e, i * 3);
+      const c = bvColor(d.bv[i] / 50); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      am[i] = d.mag[i] / 10 - 5 * Math.log10(Math.max(d.ly[i], 1) / 32.616); // 절대등급
     }
-    blob(C, C, C * 0.32, '255,225,180', 0.4); blob(C, C, C * 0.12, '255,245,225', 0.6); // 팽대부
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    return t;
-  }
-  const disks = []; // { mesh, c(중심), n(법선), r }
-  const diskGeo = new THREE.PlaneGeometry(2, 2);
-  function addDisk(center, normal, radius, opts, bright = 1) {
-    const tex = galaxyTexture(opts);
-    const mesh = new THREE.Mesh(diskGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: bright, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    // 점 구름(galaxyCloud)과 같은 기준 축 → 나선 팔이 겹쳐 보이게
-    const u = norm(cross(normal, Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), w = cross(normal, u);
-    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...u), new THREE.Vector3(...w), new THREE.Vector3(...normal)));
-    mesh.renderOrder = 0; mesh.frustumCulled = false; scene.add(mesh);
-    disks.push({ mesh, c: center, n: normal, r: radius, bright });
-  }
-  // 은하 원반이 기울어 보이도록 GC 쪽 원반을 실제 은하면에 — 태양은 그 안 2.67만 광년 자리
-  addCloud(galaxyCloud(26000, GC, NGP, 50000 * LY, { seed: 7, avoid: [[0, 0, 0], 1200 * LY] }), 350 * LY, 2500 * LY, 1);
-  addDisk(GC, NGP, 52000 * LY, { arms: 4, seed: 11, tint: [255, 230, 200], twist: 3.4 }, 0.85);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('absMag', new THREE.BufferAttribute(am, 1));
+    const mat = new THREE.ShaderMaterial({ uniforms: { uShip: { value: new THREE.Vector3() }, uM: { value: IDM }, uPR: { value: PR } }, vertexShader: STAR_VERT, fragmentShader: PT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
+    gpuSets.push({ mat, frame: 'eq' });
+  }).catch(() => { /* 없어도 됨 */ });
+  // 실제 은하 약 4만 개(2MRS, 약 15억 광년 안) — 은하단·필라멘트가 실제 모양대로
+  fetch(galUrl).then((r) => r.arrayBuffer()).then((buf) => {
+    if (dead) return;
+    const N = new DataView(buf).getUint32(0, true);
+    let o = 4;
+    const ra = new Uint16Array(buf, o, N); o += 2 * N; const dec = new Int16Array(buf, o, N); o += 2 * N;
+    const ds = new Uint16Array(buf, o, N); o += 2 * N; const lum = new Uint8Array(buf, o, N);
+    const b = { p: new Float32Array(N * 3), c: new Float32Array(N * 3), s: new Float32Array(N) };
+    for (let i = 0; i < N; i++) {
+      b.p.set(eq((ra[i] / 65535) * 360, (dec[i] / 32767) * 90, (ds[i] / 30) * 1e6), i * 3);
+      const k = 0.55 + Math.min(0.45, lum[i] / 400), warm = lum[i] > 170;
+      b.c.set([k, k * (warm ? 0.92 : 0.97), k * (warm ? 0.8 : 1)], i * 3);
+      b.s[i] = 60000 * (0.7 + lum[i] / 255); // 은하 하나 지름 대략(광년)
+    }
+    gpuPoints(b, 'eq', { opacity: 1, minPx: 1.2, maxPx: 12 });
+  }).catch(() => { /* 없어도 됨 */ });
   const LG = [
     { name: '안드로메다 은하', ra: 10.685, dec: 41.269, ly: 2.537e6, r: 110000, n: 9000, tilt: [0.5, 0.2], sub: '이웃 큰 나선은하 · 약 45억 년 뒤 우리은하와 합쳐져요' },
     { name: '삼각형자리 은하', ra: 23.462, dec: 30.66, ly: 2.73e6, r: 30000, n: 3000, tilt: [-0.3, 0.6], sub: '국부은하군 세 번째로 큰 나선은하' },
@@ -348,9 +373,6 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   for (const g of LG) {
     const c = eq(g.ra, g.dec, g.ly * LY);
     const nrm = norm([Math.cos(g.tilt[0]) * Math.cos(g.tilt[1]), Math.sin(g.tilt[0]) * Math.cos(g.tilt[1]), Math.sin(g.tilt[1])]);
-    g.c = c; g.nrm = nrm;
-    g.low = addCloud(galaxyCloud(g.n, c, nrm, g.r * LY, { seed: g.n + 3, arms: g.arms || 2, tint: [0.92, 0.9, 1] }), (g.r * LY) / 40, (g.r * LY) / 30, 1);
-    addDisk(c, nrm, g.r * LY * 1.04, { arms: g.arms || 2, seed: g.n + 5 }, g.arms === 1 ? 0.6 : 0.9);
     bodies.push({ name: g.name, kind: 'galaxy', big: true, p: c, r: g.r * LY, sub: `${bigKo(g.ly)}광년 · ${g.sub}` });
   }
   bodies.push({ name: '우리은하 중심', kind: 'galaxy', p: GC, r: 1500 * LY, sub: '궁수자리 A* 블랙홀(태양 질량 430만 배) · 태양에서 2.67만 광년' });
@@ -360,7 +382,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     let s = 99; const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
     const list = [];
     for (let i = 0; i < 9000; i++) {
-      const d = Math.pow(rnd(), 0.5) * 9000 * MLY + 8 * MLY, th = rnd() * Math.PI * 2, z = 2 * rnd() - 1;
+      const d = 1500 * MLY + Math.pow(rnd(), 0.5) * 30000 * MLY, th = rnd() * Math.PI * 2, z = 2 * rnd() - 1; // 실측(2MRS) 바깥만 장식
       const k = Math.sqrt(1 - z * z);
       // 실처럼 이어진 거대 구조 느낌: 몇몇 방향에 몰리게
       list.push([[d * k * Math.cos(th), d * k * Math.sin(th), d * z], [0.85 + rnd() * 0.15, 0.82 + rnd() * 0.1, 0.9 + rnd() * 0.1]]);
@@ -658,7 +680,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   function frame(now) {
     if (dead) return;
     // 다른 화면(가까이 보기·블랙홀 등)이 위에 열려 있으면 그리지 않고 기다림
-    if (root.nextElementSibling) { last = now; raf = requestAnimationFrame(frame); return; }
+    // (그 화면의 층(z-index)이 우주선보다 낮아도 보이도록 잠시 우주선을 아래로 내림)
+    if (root.nextElementSibling) { root.style.zIndex = '10'; last = now; raf = requestAnimationFrame(frame); return; }
+    if (root.style.zIndex) root.style.zIndex = '';
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     // ── 회전: 키보드·드래그가 쌓은 회전을 부드럽게 반영(관성) ──
     const kr = 1.3 * dt;
@@ -829,24 +853,16 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         b.sprite.material.opacity = b.spriteA * fade * (d < b.r * 0.6 ? d / (b.r * 0.6) : 1);
       }
     }
-    // 가까운 큰 은하는 점을 훨씬 많이(가까이 가도 듬성듬성하지 않게), 멀어지면 다시 가볍게
-    for (const g of LG) {
-      const d = len(sub(g.c, ship.p)) / (g.r * LY);
-      if (d < 5 && !g.hi) g.hi = addCloud(galaxyCloud(Math.min(60000, g.n * 8), g.c, g.nrm, g.r * LY, { seed: g.n + 3, arms: g.arms || 2, tint: [0.92, 0.9, 1] }), (g.r * LY) / 130, (g.r * LY) / 200, 0.9);
-      const useHi = !!g.hi && d < (g.hiOn ? 7 : 5);
-      g.hiOn = useHi;
-      if (g.hi) { g.hi.off = !useHi; g.hi.g.pts.visible = useHi; }
-      g.low.off = useHi; g.low.g.pts.visible = !useHi;
-    }
-    // 은하 원반: 카메라 기준으로 같은 비율로 줄여 그림(겉모습은 그대로). 원반 면 바로 위·안에선 옆으로 선처럼 보이지 않게 흐리게
-    for (const dk of disks) {
-      const v = sub(dk.c, ship.p), d = Math.max(len(v), 1), R = comp(d), k = R / d;
-      dk.mesh.position.set(v[0] * k, v[1] * k, v[2] * k); dk.mesh.scale.setScalar(dk.r * k);
-      const h = Math.abs(v[0] * dk.n[0] + v[1] * dk.n[1] + v[2] * dk.n[2]);
-      const inPlane = Math.sqrt(Math.max(0, d * d - h * h)) < dk.r * 1.1;
-      const thin = inPlane ? Math.min(1, Math.max(0, (h - dk.r * 0.015) / (dk.r * 0.08))) : 1;
-      dk.mesh.material.opacity = dk.bright * thin * Math.min(1, d / (dk.r * 0.05));
-      dk.mesh.visible = dk.mesh.material.opacity > 0.01;
+    // GPU 점들: 우주선 위치(광년)와 초점 거리
+    {
+      const ex = ship.p[0] / LY, ey = ship.p[1] / LY, ez = ship.p[2] / LY;
+      const T = GAL.T, gx = T[0][0] * ex + T[0][1] * ey + T[0][2] * ez, gy = T[1][0] * ex + T[1][1] * ey + T[1][2] * ez, gz = T[2][0] * ex + T[2][1] * ey + T[2][2] * ez;
+      const s3x = gx - GAL.R0, s3y = gz + GAL.Z0, s3z = -gy, fpx = focalPx();
+      for (const g of gpuSets) {
+        const u = g.mat.uniforms;
+        if (g.frame === 'three') u.uShip.value.set(s3x, s3y, s3z); else u.uShip.value.set(ex, ey, ez);
+        if (u.uFocal) u.uFocal.value = fpx;
+      }
     }
     // 은하 점 구름
     const fp = focalPx();
@@ -909,15 +925,17 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   let labTick = 0;
   function drawLabels(appMag) {
     if (++labTick % 2) return; // 이름표는 두 프레임에 한 번
-    const cand = [];
+    const cand = [], exoNear = [];
     const fp = focalPx();
     for (const b of bodies) {
-      if (b.kind === 'star' || b.kind === 'exo') continue;
+      if (b.kind === 'star') continue;
+      if (b.kind === 'exo') { const d = len(sub(b.p, ship.p)); if (d < 300 * LY) exoNear.push([d, b]); continue; }
       const d = len(sub(b.p, ship.p));
       let score;
       if (b.kind === 'planet' || b.kind === 'sun') score = d < 200 * AU ? 100 + (b.r / d) * fp : (b.kind === 'sun' && d < 30 * LY ? 50 : -1);
       else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
       else if (b.kind === 'sat') score = d < 3e7 ? 85 : -1;
+      else if (b.kind === 'dso' && d < 4000 * LY) score = 26 - d / LY / 400; // 가까운 성운·성단·펄서는 작아도 이름 표시
       else { const px = (b.r / d) * fp; score = (b.kind === 'deep' || b.kind === 'galaxy' ? px > 6 && px < W * 1.5 : px > 3) ? 20 + Math.min(60, px / 4) - (b.kind === 'deep' ? 15 : 0) : -1; }
       if (b === ship.target) score = 1000;
       if (score > 0) cand.push([score, b]);
@@ -928,6 +946,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       for (const [m, i] of appMag.slice(0, 40)) { const b = byIdx.get(i); if (b && b !== ship.target) cand.push([40 - m * 4, b]); }
       if (ship.target && ship.target.si != null) cand.push([1000, ship.target]);
     }
+    // 가까운 외계 행성계 6곳
+    exoNear.sort((a, b) => a[0] - b[0]);
+    for (const [d, b] of exoNear.slice(0, 6)) if (b !== ship.target) cand.push([30 - d / LY / 20, b]);
     cand.sort((a, b) => b[0] - a[0]);
     // 행성·태양 뒤에 가려진 이름은 빼기
     const occ = [];
@@ -1069,7 +1090,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       ['h', '우주 화면'],
       ['오늘의 우주', () => act('today'), '오늘의 천문 사진·뉴스·오늘 밤 하늘'],
       ['밤하늘', () => act('sky'), '내 위치에서 지금 올려다본 하늘'],
-      ['3D 은하', () => act('g3'), '우리은하·국부은하군 3D 모형'],
+      ['3D 은하', () => { const dS = len(ship.p), dG = len(sub(ship.p, GC)); act('g3', { preset: dS < 3000 * LY ? 'sun' : dG < 2e5 * LY ? 'mw' : dS < 6e6 * LY ? 'lg' : 'cosmos' }); }, '지금 있는 곳의 은하·국부은하군 3D 모형'],
       ['소리 켜기/끄기', () => act('sound'), '펄서·플라스마·블랙홀 소리'],
       ['지도로 보기', () => destroy(), '2D 우주 지도(우주선 자리 표시)'],
     ];

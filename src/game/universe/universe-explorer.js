@@ -1148,7 +1148,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     else if (kind === 'journeys') openTrip(a.id);
     else if (kind === 'today') showToday();
     else if (kind === 'sky') btnSky.click();
-    else if (kind === 'g3') open3D();
+    else if (kind === 'g3') open3D(a.preset || 'mw');
     else if (kind === 'sound') $('.mu-snd').click();
     else if (kind === 'system3d') {
       const feat = world.systems.find((q) => q.sys.name === a.name || q.sys.catalog === a.name);

@@ -12,6 +12,7 @@ import { buildWeb, cmbShell, LANDMARKS, distanceAtZ, distanceAtLookback, atDista
 const R0 = 26670;           // 태양 ~ 은하 중심 거리 (광년, GRAVITY 2019 ~ 8.18 kpc)
 const Z0 = 66;              // 태양의 원반 위 높이
 const KPC = 3261.56;
+const barAngle = Math.PI - (27 * Math.PI) / 180; // 막대 방향: 은하 중심→태양 방향(-x)에서 회전 방향으로 27°
 
 // 적도좌표(J2000) → 은하좌표 회전 행렬
 const T = [
@@ -195,6 +196,53 @@ function normalFor(pos, inclDeg, paDeg) {
   return los.clone().multiplyScalar(-Math.cos(inc)).add(perp.multiplyScalar(Math.sin(inc))).toArray();
 }
 
+
+// 우리은하·국부은하군 모형 점들(three 좌표, 1 = 1광년) — 3D 은하 보기와 우주선(flight.js)이 같이 씀
+// k: 점 개수 배율(폰은 줄여서)
+export function galaxyModels(k = 1) {
+  const M31 = eqTo3(10.685, 41.269, 2.5e6), M33 = eqTo3(23.462, 30.660, 2.73e6);
+  const LMC = eqTo3(80.894, -69.756, 160000), SMC = eqTo3(13.187, -72.829, 200000);
+  // ── 우리은하 ──
+  const MW_ARMS = [
+    // r0: 태양 방위(θ=180°)에서의 반지름 → 4팔 로그 나선 (나선 기울기 12°)
+    { name: '노르마 팔 → 바깥 팔', r0: 3.65 * KPC, major: false },
+    { name: '방패-센타우루스 팔', r0: 5.1 * KPC, major: true },
+    { name: '궁수-용골 팔', r0: 7.16 * KPC, major: false },
+    { name: '페르세우스 팔', r0: 10.0 * KPC, major: true },
+  ].map((a) => ({ ...a, th0: Math.PI, rIn: 4.2 * KPC, rOut: 17 * KPC, width: 650, n: a.major ? 26000 : 15000 }));
+  // 은하 회전은 θ 감소 방향 → 바깥으로 갈수록 θ 증가(뒤처지는 팔). 은하 자체 좌표 = 은하 좌표 (x,y)
+  const mw = makeGalaxy({
+    pitch: 12, nDisk: 38000, hR: 8500, rMax: 52000, hZ: 330, starSize: 60, dust: true,
+    arms: [...MW_ARMS, { name: '오리온 돌기', th0: Math.PI, r0: R0, rIn: R0 - 2600, rOut: R0 + 3800, width: 380, n: 5000 }].map((a) => a),
+    bar: { len: 5 * KPC, angle: barAngle, n: 14000 }, scale: k, bulge: { r: 2600, n: 14000, flat: 0.55 }, nHalo: 2500,
+    clumps: [{ x: 0, y: 0, r: 260, n: 1400, col: [1, 0.45, 0.35], size: 1.2 }], // 중심 분자대(CMZ)
+  }, 7);
+  // 은하 좌표(x,y,z) → three 좌표(x,z,-y)
+  const toThree = (buf) => { for (let i = 0; i < buf.p.length; i += 3) { const y = buf.p[i + 1], z = buf.p[i + 2]; buf.p[i + 1] = z; buf.p[i + 2] = -y; } };
+  // 오리온 돌기는 피치가 달라서(약 10°) 따로 살짝 비틂 — 위치만 맞으면 충분
+  toThree(mw.stars); toThree(mw.dust);
+
+  const m31 = makeGalaxy({ pitch: 8, nDisk: 30000, hR: 17000, rMax: 110000, hZ: 600, starSize: 140, dust: true,
+    arms: [{ th0: 0, r0: 30000, rIn: 15000, rOut: 90000, width: 2600, n: 9000, major: true }, { th0: Math.PI, r0: 30000, rIn: 15000, rOut: 90000, width: 2600, n: 9000, major: true }],
+    ring: { r: 32600, w: 2200, n: 9000 }, bulge: { r: 9000, n: 16000, flat: 0.75 }, nHalo: 1500, scale: k }, 31);
+  orient(m31.stars, normalFor(M31, 77, 38), M31, 0.4); orient(m31.dust, normalFor(M31, 77, 38), M31, 0.4);
+
+  const m33 = makeGalaxy({ pitch: 18, nDisk: 9000, hR: 6000, rMax: 30000, hZ: 300, starSize: 90, flocc: true, armSpread: 0.15,
+    arms: [{ th0: 0, r0: 6000, rIn: 1500, rOut: 26000, width: 1300, n: 6000 }, { th0: Math.PI, r0: 6000, rIn: 1500, rOut: 26000, width: 1300, n: 6000 }],
+    clumps: [{ x: 9000, y: 6000, r: 400, n: 300 }], bulge: { r: 900, n: 1200, flat: 0.8 }, scale: k }, 33);
+  orient(m33.stars, normalFor(M33, 55, 23), M33);
+  const lmc = makeGalaxy({ pitch: 20, nDisk: 7000, hR: 4500, rMax: 16000, hZ: 400, starSize: 40,
+    arms: [{ th0: 0.5, r0: 4000, rIn: 3000, rOut: 14000, width: 1100, n: 2500 }],
+    bar: { len: 4500, angle: 0.3, n: 5000, ox: -1200, oy: 600 }, clumps: [{ x: 5500, y: 3000, r: 350, n: 700 }], scale: k }, 41);
+  orient(lmc.stars, normalFor(LMC, 35, 150), LMC);
+  const smc = makeGalaxy({ pitch: 20, nDisk: 4000, hR: 3000, rMax: 9000, hZ: 1500, starSize: 40,
+    bar: { len: 4000, angle: 1.0, n: 2500 }, clumps: [{ x: 1500, y: -1000, r: 300, n: 300 }], scale: k }, 42);
+  orient(smc.stars, normalFor(SMC, 60, 45), SMC);
+  return { mw, m31, m33, lmc, smc, centers: { M31, M33, LMC, SMC } };
+}
+// three 좌표 → 은하 좌표(태양 중심) 변환에 쓰는 상수
+export const GAL = { R0, Z0, T };
+
 const CSS3D = `
 .g3-root{position:absolute;inset:0;z-index:20;background:#000;overflow:hidden;touch-action:none}
 .g3-root canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
@@ -266,25 +314,8 @@ export function openGalaxy3D(host, opts = {}) {
   const addPoints = (buf, matOpts) => { const m = pointMaterial(matOpts); mats.push(m); const p = buf.build(m); scene.add(p); return p; };
 
   // ── 우리은하 ──
-  const barAngle = Math.PI - (27 * Math.PI) / 180; // 은하 중심→태양 방향(-x)에서 회전 방향으로 27°
-  const MW_ARMS = [
-    // r0: 태양 방위(θ=180°)에서의 반지름 → 4팔 로그 나선 (나선 기울기 12°)
-    { name: '노르마 팔 → 바깥 팔', r0: 3.65 * KPC, major: false },
-    { name: '방패-센타우루스 팔', r0: 5.1 * KPC, major: true },
-    { name: '궁수-용골 팔', r0: 7.16 * KPC, major: false },
-    { name: '페르세우스 팔', r0: 10.0 * KPC, major: true },
-  ].map((a) => ({ ...a, th0: Math.PI, rIn: 4.2 * KPC, rOut: 17 * KPC, width: 650, n: a.major ? 26000 : 15000 }));
-  // 은하 회전은 θ 감소 방향 → 바깥으로 갈수록 θ 증가(뒤처지는 팔). 은하 자체 좌표 = 은하 좌표 (x,y)
-  const mw = makeGalaxy({
-    pitch: 12, nDisk: 38000, hR: 8500, rMax: 52000, hZ: 330, starSize: 60, dust: true,
-    arms: [...MW_ARMS, { name: '오리온 돌기', th0: Math.PI, r0: R0, rIn: R0 - 2600, rOut: R0 + 3800, width: 380, n: 5000 }].map((a) => a),
-    bar: { len: 5 * KPC, angle: barAngle, n: 14000 }, bulge: { r: 2600, n: 14000, flat: 0.55 }, nHalo: 2500,
-    clumps: [{ x: 0, y: 0, r: 260, n: 1400, col: [1, 0.45, 0.35], size: 1.2 }], // 중심 분자대(CMZ)
-  }, 7);
-  // 은하 좌표(x,y,z) → three 좌표(x,z,-y)
-  const toThree = (buf) => { for (let i = 0; i < buf.p.length; i += 3) { const y = buf.p[i + 1], z = buf.p[i + 2]; buf.p[i + 1] = z; buf.p[i + 2] = -y; } };
-  // 오리온 돌기는 피치가 달라서(약 10°) 따로 살짝 비틂 — 위치만 맞으면 충분
-  toThree(mw.stars); toThree(mw.dust);
+  const GM = galaxyModels();
+  const { mw, m31 } = GM;
   addPoints(mw.stars, { opacity: 0.9, maxPx: 16, fade: [900, 5000] });
   addPoints(mw.dust, { additive: false, opacity: 0.55, maxPx: 30, fade: [900, 5000] }).renderOrder = 2; // 먼지는 별 위에 덮어야 어두워짐
 
@@ -303,24 +334,9 @@ export function openGalaxy3D(host, opts = {}) {
   }
 
   // ── 국부은하군 은하들 (실제 방향·거리) ──
-  const M31 = eqTo3(10.685, 41.269, 2.5e6), M33 = eqTo3(23.462, 30.660, 2.73e6);
-  const LMC = eqTo3(80.894, -69.756, 160000), SMC = eqTo3(13.187, -72.829, 200000);
-  const m31 = makeGalaxy({ pitch: 8, nDisk: 30000, hR: 17000, rMax: 110000, hZ: 600, starSize: 140, dust: true,
-    arms: [{ th0: 0, r0: 30000, rIn: 15000, rOut: 90000, width: 2600, n: 9000, major: true }, { th0: Math.PI, r0: 30000, rIn: 15000, rOut: 90000, width: 2600, n: 9000, major: true }],
-    ring: { r: 32600, w: 2200, n: 9000 }, bulge: { r: 9000, n: 16000, flat: 0.75 }, nHalo: 1500 }, 31);
-  orient(m31.stars, normalFor(M31, 77, 38), M31, 0.4); orient(m31.dust, normalFor(M31, 77, 38), M31, 0.4);
+  const { M31, M33, LMC, SMC } = GM.centers;
   addPoints(m31.stars, { opacity: 0.85 }); addPoints(m31.dust, { additive: false, opacity: 0.45, maxPx: 40 }).renderOrder = 2;
-  const m33 = makeGalaxy({ pitch: 18, nDisk: 9000, hR: 6000, rMax: 30000, hZ: 300, starSize: 90, flocc: true, armSpread: 0.15,
-    arms: [{ th0: 0, r0: 6000, rIn: 1500, rOut: 26000, width: 1300, n: 6000 }, { th0: Math.PI, r0: 6000, rIn: 1500, rOut: 26000, width: 1300, n: 6000 }],
-    clumps: [{ x: 9000, y: 6000, r: 400, n: 300 }], bulge: { r: 900, n: 1200, flat: 0.8 } }, 33);
-  orient(m33.stars, normalFor(M33, 55, 23), M33); addPoints(m33.stars, { opacity: 0.85 });
-  const lmc = makeGalaxy({ pitch: 20, nDisk: 7000, hR: 4500, rMax: 16000, hZ: 400, starSize: 40,
-    arms: [{ th0: 0.5, r0: 4000, rIn: 3000, rOut: 14000, width: 1100, n: 2500 }],
-    bar: { len: 4500, angle: 0.3, n: 5000, ox: -1200, oy: 600 }, clumps: [{ x: 5500, y: 3000, r: 350, n: 700 }] }, 41);
-  orient(lmc.stars, normalFor(LMC, 35, 150), LMC); addPoints(lmc.stars, { opacity: 0.9 });
-  const smc = makeGalaxy({ pitch: 20, nDisk: 4000, hR: 3000, rMax: 9000, hZ: 1500, starSize: 40,
-    bar: { len: 4000, angle: 1.0, n: 2500 }, clumps: [{ x: 1500, y: -1000, r: 300, n: 300 }] }, 42);
-  orient(smc.stars, normalFor(SMC, 60, 45), SMC); addPoints(smc.stars, { opacity: 0.85 });
+  addPoints(GM.m33.stars, { opacity: 0.85 }); addPoints(GM.lmc.stars, { opacity: 0.9 }); addPoints(GM.smc.stars, { opacity: 0.85 });
   // 마젤란 흐름: 마젤란 구름에서 남쪽 은하극을 지나 길게 뻗은 가스
   {
     const R = rng(5), buf = new PointBuf();
