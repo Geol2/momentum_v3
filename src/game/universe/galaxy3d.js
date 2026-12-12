@@ -197,6 +197,32 @@ function normalFor(pos, inclDeg, paDeg) {
 }
 
 
+// 거품 우주(가설) — 관측 가능한 우주 밖의 무지갯빛 비눗방울들. 위치·크기는 상상(시드로 고정)
+export const BUBBLE_SEEDS = [0x1a2b3c, 0x77aa31, 0x5e1f90, 0xc0ffee, 0x31337, 0x9e3779, 0x4242aa];
+export const BUBBLE_FRAG = `uniform float uA, uT; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); float rim = pow(f, 2.2);
+  vec3 c = 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + f * 1.3 + uT * 0.05 + vP.y * 0.000000000002));
+  gl_FragColor = vec4(c * (0.35 + rim * 1.2), (0.06 + rim * 0.75) * uA); }`;
+export const BUBBLE_VERT = `varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vV = cameraPosition - w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+export function bubbleLayout(R) { // 거품 7개: 지구에서 1.5~3배 우주배경복사 거리, 반지름 0.3~0.7배
+  return BUBBLE_SEEDS.map((seed, i) => {
+    let a = seed >>> 0; const r = () => ((a = (Math.imul(a, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const th = r() * Math.PI * 2, z = r() * 1.6 - 0.8, k = Math.sqrt(1 - z * z), d = R * (1.5 + r() * 1.5);
+    return { seed, id: `B-${(seed >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(-6)}`, dir: [k * Math.cos(th), z, k * Math.sin(th)], d, r: R * (0.3 + r() * 0.4) };
+  });
+}
+function makeBubbles(scene) {
+  const group = new THREE.Group(), geo = new THREE.SphereGeometry(1, 48, 24);
+  const mat = new THREE.ShaderMaterial({ uniforms: { uA: { value: 0 }, uT: { value: 0 } }, vertexShader: BUBBLE_VERT, fragmentShader: BUBBLE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const list = bubbleLayout(R_CMB).map((b) => {
+    const pos = new THREE.Vector3(...b.dir).multiplyScalar(b.d);
+    const m = new THREE.Mesh(geo, mat); m.position.copy(pos); m.scale.setScalar(b.r); group.add(m);
+    return { ...b, pos };
+  });
+  scene.add(group);
+  return { group, mat, list };
+}
+
 // 우리은하·국부은하군 모형 점들(three 좌표, 1 = 1광년) — 3D 은하 보기와 우주선(flight.js)이 같이 씀
 // k: 점 개수 배율(폰은 줄여서)
 export function galaxyModels(k = 1) {
@@ -287,7 +313,7 @@ const fmtLy = (ly) => {
  * @param {{ sky?:any, exo?:any, dwarfs?:Array, preset?:string, describeStar?:Function, dsoKo?:Object, onClose?:Function }} opts
  */
 export function openGalaxy3D(host, opts = {}) {
-  const { sky, exo, layers = [], subscribe, gaia, openBH, photoFor, describeDeep, dwarfs = [], preset = 'mw', describeStar, dsoKo = {}, onSolar, onClose } = opts;
+  const { sky, exo, layers = [], subscribe, gaia, openBH, photoFor, describeDeep, dwarfs = [], preset = 'mw', describeStar, dsoKo = {}, onSolar, onMultiverse, onClose } = opts;
   if (!document.getElementById('g3-style')) {
     const st = document.createElement('style'); st.id = 'g3-style'; st.textContent = CSS3D; document.head.appendChild(st);
   }
@@ -351,7 +377,7 @@ export function openGalaxy3D(host, opts = {}) {
 
   // ── 실제 천체 점 ──
   const picks = []; // { pos:Vector3, title, l2, l3, min, max }
-  const addPick = (pos, title, l2, l3, min = 0, max = Infinity, bh = null, when = null) => picks.push({ pos: new THREE.Vector3(...pos), title, l2, l3, min, max, bh, when });
+  const addPick = (pos, title, l2, l3, min = 0, max = Infinity, bh = null, when = null, act = null) => picks.push({ pos: new THREE.Vector3(...pos), title, l2, l3, min, max, bh, when, act });
   if (sky) {
     const buf = new PointBuf();
     sky.rows.forEach((r, i) => {
@@ -533,7 +559,7 @@ export function openGalaxy3D(host, opts = {}) {
     addLabel(sgPoint(a, 0, 530 * MLY).toArray(), `${a}°`, '#6f7dff', 2e8, 3e10, 2);
   }
   // ── 관측 가능한 우주 전체: 실측 지도 바깥은 모형 코스믹 웹 + 우주배경복사 (처음 멀리 나갈 때 만듦) ──
-  let deep = null;
+  let deep = null, bubbles = null;
   function buildDeep() {
     const web = buildWeb(PointBuf, SUN);
     const webPts = addPoints(web, { opacity: 0, minPx: 1.6, maxPx: 7 });
@@ -553,6 +579,12 @@ export function openGalaxy3D(host, opts = {}) {
     rings.push(ringAt(R_FIRST, new THREE.LineBasicMaterial({ color: 0x5a4a9a, transparent: true, opacity: 0.5 })));
     addLabel(sgPoint(160, 0, R_FIRST).toArray(), `첫 은하들 (빅뱅 후 약 3억 년) · ${fmtYi(R_FIRST)} 광년 — 그 너머는 암흑 시대`, '#9b8bd6', 2e10, 3e11, 4);
     addLabel(sgPoint(200, 0, R_CMB).toArray(), `우주배경복사 (빅뱅 후 38만 년의 빛) · 지금 거리 ${fmtYi(R_CMB)} 광년`, '#ff9a5a', 2e10, 3e11, 6);
+    // 거품 우주(가설): 관측 가능한 우주(우주배경복사 껍질) 바깥에 떠 있는 다른 거품들 — 탭하면 그 거품 우주로(멀티버스)
+    bubbles = makeBubbles(scene);
+    for (const b of bubbles.list) {
+      addLabel(b.pos.toArray(), `거품 우주 (가설) · ${b.id}`, '#c9a2ff', 4e10, 4e11, 6);
+      addPick(b.pos.toArray(), `거품 우주 ${b.id} (가설)`, '영원한 급팽창 가설 · 관측된 적 없음', '급팽창이 곳곳에서 계속되며 거품처럼 생긴다는 다른 우주 · 탭하면 그 우주로 가 봐요(물리 상수가 다를 수 있어요)', 3e10, 1e12, null, null, () => onMultiverse?.(b.seed));
+    }
     addPick(sgPoint(200, 0, R_CMB).toArray(), '우주배경복사 (CMB)', `관측 가능한 우주의 끝 · 지금 거리 약 ${fmtYi(R_CMB)} 광년`, '빅뱅 후 38만 년, 우주가 처음 투명해질 때 나온 빛 · 지금은 2.7K 마이크로파 · 무늬는 모형(실제 Planck 지도 아님)', 2e10, 3e11);
     for (const L of LANDMARKS) {
       const d = distanceAtZ(L.z), at = atDistance(d), P = eqTo3(L.ra, L.dec, d);
@@ -808,6 +840,7 @@ export function openGalaxy3D(host, opts = {}) {
       const hit = pick(pt);
       const now = performance.now();
       if (hit && hit.bh && openBH) { openBH(hit.bh); lastTapT = 0; tapHit = null; return; }
+      if (hit && hit.act) { hit.act(); lastTapT = 0; tapHit = null; return; } // 거품 우주 → 멀티버스
       if (hit && now - lastTapT < 350) { goal = { target: hit.pos.clone(), dist: Math.max(60, Math.min(dist, hit.pos.distanceTo(camera.position) * 0.35)) }; }
       lastTapT = now;
       tapHit = hit; tapPt = pt;
@@ -817,7 +850,7 @@ export function openGalaxy3D(host, opts = {}) {
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('pointerleave', () => { hoverPt = null; });
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0015)); autoRotPause = performance.now(); }, { passive: false });
-  function zoomBy(k) { dist = Math.max(1.5, Math.min(1.6e11, dist * k)); if (goal) goal.dist = undefined; }
+  function zoomBy(k) { dist = Math.max(1.5, Math.min(3.5e11, dist * k)); if (goal) goal.dist = undefined; } // 거품 우주까지 보이게 3,500억 광년까지
 
   // 화면 투영
   const v = new THREE.Vector3();
@@ -916,6 +949,7 @@ export function openGalaxy3D(host, opts = {}) {
       deep.webPts.visible = dist > 1.2e9;
       deep.cmb.material.uniforms.uA.value = ss(1.2e10, 6e10, dist);
       deep.cmb.visible = dist > 1.2e10;
+      if (bubbles) { const a = ss(3e10, 8e10, dist); bubbles.mat.uniforms.uA.value = a; bubbles.group.visible = a > 0.01; bubbles.mat.uniforms.uT.value = performance.now() / 1000; }
       for (const l of deep.rings) l.visible = dist > 1.5e9;
     }
     camera.near = Math.max(0.0005, dist * 0.002); camera.far = dist * 60 + 3e7;

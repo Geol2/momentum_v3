@@ -27,7 +27,7 @@ const CSS = `
  * @param {HTMLElement} host
  * @param {{ gate?: keyof GATES, onClose?: () => void, sound?: any }} opts
  */
-export function openMultiverse(host, { gate = 'horizon', onClose, sound } = {}) {
+export function openMultiverse(host, { gate = 'horizon', seed = null, onClose, sound } = {}) {
   if (!document.getElementById('mv-style')) { const st = document.createElement('style'); st.id = 'mv-style'; st.textContent = CSS; document.head.appendChild(st) }
   const S = makeShell(host, 'mv', onClose)
   const { scene, st, root } = S
@@ -149,7 +149,7 @@ export function openMultiverse(host, { gate = 'horizon', onClose, sound } = {}) 
     if (group) group.rotation.y += dt * 0.02
     S.updateCamera(dt)
   })
-  go(GATES[gate] ? gate : 'horizon', { parent: OUR, gen: 1 })
+  go(GATES[gate] ? gate : 'horizon', { parent: OUR, gen: 1, ...(seed != null ? { seed: seed >>> 0 } : {}) }) // 우주선·3D 은하에서 고른 거품이면 그 우주로
   return { destroy: S.destroy, go }
 }
 

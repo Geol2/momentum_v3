@@ -1120,7 +1120,7 @@ export function mountUniverseExplorer(container, opts = {}) {
   // 멀티버스(관측 가능한 우주 너머 · 블랙홀 속 아기 우주) — 필요할 때만 불러옴
   let mvView = null;
   const btnMulti = $('.mu-multi');
-  async function openMV(gate) {
+  async function openMV(gate, seed = null) {
     if (mvView) return;
     mvView = 'loading';
     try {
@@ -1128,7 +1128,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       if (destroyed) return;
       const paused = !g3;
       if (paused) cancelAnimationFrame(raf);
-      mvView = openMultiverse(root, { gate, sound, onClose: () => { mvView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
+      mvView = openMultiverse(root, { gate, seed, sound, onClose: () => { mvView = null; if (paused && !destroyed && !g3) { last = performance.now(); raf = requestAnimationFrame(frame); } } });
     } catch (e) { mvView = null; console.error('multiverse', e); toast('멀티버스를 열 수 없어요'); }
   }
   btnMulti.addEventListener('click', () => openMV('horizon'));
@@ -1144,7 +1144,7 @@ export function mountUniverseExplorer(container, opts = {}) {
     else if (kind === 'mission') openCloseup('openMission', { from: a.from, to: a.to });
     else if (kind === 'giant') openCloseup('openGiant3D', { name: a.name, ly: a.ly });
     else if (kind === 'bh') openBH(a.key || bhTarget(a.name));
-    else if (kind === 'multiverse') openMV('horizon');
+    else if (kind === 'multiverse') openMV(a.gate || 'horizon', a.seed ?? null);
     else if (kind === 'journeys') openTrip(a.id);
     else if (kind === 'today') showToday();
     else if (kind === 'sky') btnSky.click();
@@ -1302,7 +1302,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       g3 = openGalaxy3D(root, {
         sky, exo: catalog, layers: starLayers.map((L) => L.d), describeDeep: deepInfo, subscribe: (f) => { g3Listeners.add(f); return () => g3Listeners.delete(f); },
         gaia: { toggle: () => toggleGaia(), get on() { return gaiaOn; }, view: (x0, x1, y0, y1, cell) => { if (gaiaOn) gaia.update(x0, x1, y0, y1, cell); } }, dwarfs: world.lgDwarfs, preset, dsoKo: DSO_KO,
-        describeStar: (i) => hoverLabel({ sky: i }), openBH: (k) => openBH(k), onSolar: () => openCloseup('openSolar3D', { date: simDate() }), photoFor: (name) => getPhoto(photoTitle(name)),
+        describeStar: (i) => hoverLabel({ sky: i }), openBH: (k) => openBH(k), onMultiverse: (seed) => openMV('bubble', seed), onSolar: () => openCloseup('openSolar3D', { date: simDate() }), photoFor: (name) => getPhoto(photoTitle(name)),
         onClose: () => { g3 = null; if (!destroyed) { last = performance.now(); raf = requestAnimationFrame(frame); } },
       });
     } catch (e) { g3 = null; toast('3D 보기를 열 수 없어요'); }

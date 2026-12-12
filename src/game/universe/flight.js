@@ -11,7 +11,8 @@ import { loadShip, saveShip, shipOnMap } from './flight-state.js';
 import { PROBES, probeDistanceAU } from './outer.js';
 import { MISSIONS } from './journeys.js';
 import { gstime } from 'satellite.js';
-import { galaxyModels, GAL } from './galaxy3d.js';
+import { galaxyModels, GAL, bubbleLayout, BUBBLE_VERT, BUBBLE_FRAG } from './galaxy3d.js';
+import { R_CMB } from './deep-universe.js';
 import { BH_TARGETS, BH_GLSL } from './blackhole.js';
 import { loadDeepStars } from './deep-stars.js';
 import galUrl from './galaxies-2mrs.bin?url';
@@ -674,6 +675,24 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
     gpuSets.push({ mat, frame: 'eq' });
   }).catch(() => { /* 없어도 됨 */ });
+  // ── 멀티버스 공간(가설): 관측 가능한 우주(우주배경복사 껍질, 지금 거리 약 457억 광년) 바깥에 떠 있는 거품 우주들 ──
+  // 3D 은하 '우주 전체'와 같은 배치(시드 고정). 크기·위치는 상상이에요 — 관측된 적 없어요.
+  const RC = R_CMB * LY;
+  const shellMat = new THREE.ShaderMaterial({ uniforms: { uA: { value: 0 }, uT: { value: 0 } }, vertexShader: BUBBLE_VERT,
+    fragmentShader: `uniform float uA, uT; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+      void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); float rim = pow(f, 2.0);
+        gl_FragColor = vec4(mix(vec3(0.15, 0.3, 0.9), vec3(1.0, 0.5, 0.18), rim), (0.05 + rim * 0.7) * uA); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 48), shellMat); shell.frustumCulled = false; shell.renderOrder = 1; scene.add(shell);
+  const bubbleMat = new THREE.ShaderMaterial({ uniforms: { uA: { value: 0 }, uT: { value: 0 } }, vertexShader: BUBBLE_VERT, fragmentShader: BUBBLE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const bubbleGeo = new THREE.SphereGeometry(1, 64, 32);
+  disposers.push(() => { bubbleGeo.dispose(); bubbleMat.dispose(); });
+  const bubbles = bubbleLayout(R_CMB).map((bl) => {
+    const v = new THREE.Vector3(...bl.dir).applyMatrix3(M3E).normalize(); // 3D 은하 좌표 방향 → 적도
+    const mesh = new THREE.Mesh(bubbleGeo, bubbleMat); mesh.frustumCulled = false; mesh.renderOrder = 1; scene.add(mesh);
+    const b = { name: `거품 우주 ${bl.id}`, kind: 'bubble', seed: bl.seed, p: [v.x * bl.d * LY, v.y * bl.d * LY, v.z * bl.d * LY], r: bl.r * LY, mesh, sub: '가설(영원한 급팽창) · 관측된 적 없음 · 물리 상수가 다를 수 있어요' };
+    bodies.push(b); return b;
+  });
   // 실제 은하 약 4만 개(2MRS, 약 15억 광년 안) — 은하단·필라멘트가 실제 모양대로
   fetch(galUrl).then((r) => r.arrayBuffer()).then((buf) => {
     if (dead) return;
@@ -812,6 +831,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     if (b.kind === 'probe') return 2e5;
     if (b.kind === 'sat') return 1500;
     if (b.kind === 'bh') return b.r * 40;
+    if (b.kind === 'bubble') return b.r * 1.7;
     return b.r * 2.6;
   }
   function placeNear(b) {
@@ -914,7 +934,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   const destBox = $('.fl-dest'), destIn = destBox.querySelector('input'), destList = destBox.querySelector('.list');
   for (const ev of ['pointerdown', 'wheel', 'touchstart']) destBox.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   const KIND_ORDER = { sun: 0, planet: 1, gate: 2, road: 2, sat: 2, bh: 3, probe: 3, galaxy: 3, dso: 4, deep: 5, star: 6, exo: 7 };
-  const QUICK = ['달', '화성', '목성', '토성', '프록시마 센타우리', '시리우스', '베텔게우스', '오리온 성운', '트라피스트-1', '우리은하 중심', '우리은하 (밖에서 보기)', '대마젤란 은하', '안드로메다 은하', '처녀자리 은하단', 'TON 618 블랙홀', 'MoM-z14'];
+  const QUICK = ['달', '화성', '목성', '토성', '프록시마 센타우리', '시리우스', '베텔게우스', '오리온 성운', '트라피스트-1', '우리은하 중심', '우리은하 (밖에서 보기)', '대마젤란 은하', '안드로메다 은하', '처녀자리 은하단', 'TON 618 블랙홀', 'MoM-z14', '거품 우주'];
   const normName = (t) => String(t || '').toLowerCase().replace(/[\s\-·()_.,']/g, '');
   function buildDest() { renderDest(); }
   function renderDest() {
@@ -1104,7 +1124,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     satInfo = S.counts;
   }
   const fwd = () => tmp.set(0, 0, -1).applyQuaternion(ship.q).toArray();
-  let bhWarned = false, fpsEma = 0.016;
+  let bhWarned = false, fpsEma = 0.016, outside = false;
   let dead = false, raf = 0, last = performance.now(), nearInfo = { d: Infinity, b: null };
   function render(p, R, d) { return [(p[0] - ship.p[0]) / d * R, (p[1] - ship.p[1]) / d * R, (p[2] - ship.p[2]) / d * R]; }
   function frame(now) {
@@ -1326,6 +1346,19 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         b.sprite.material.opacity = b.spriteA * fade * (d < b.r * 0.6 ? d / (b.r * 0.6) : 1);
       }
     }
+    // 멀티버스 공간: 지구에서 150억 광년 넘게 나가면 우리 우주 껍질이, 300억 광년 넘으면 거품 우주들이 보이기 시작
+    {
+      const dS = len(ship.p), aS = Math.max(0, Math.min(1, (dS / LY - 1.5e10) / 1.5e10)), aB = Math.max(0, Math.min(1, (dS / LY - 3e10) / 1.6e10));
+      shell.visible = aS > 0.01; bubbleMat.uniforms.uA.value = aB; bubbleMat.uniforms.uT.value = now / 1000;
+      for (const b of bubbles) b.mesh.visible = aB > 0.01;
+      if (shell.visible) {
+        const d = Math.max(dS, 1), k = comp(d) / d;
+        shell.position.set(-ship.p[0] * k, -ship.p[1] * k, -ship.p[2] * k); shell.scale.setScalar(RC * k);
+        shellMat.uniforms.uA.value = aS;
+      }
+      if (dS > RC && !outside) { outside = true; toast('관측 가능한 우주를 벗어났어요 — 여기부터는 가설의 공간(거품 우주들)'); updateActs(); }
+      if (dS < RC * 0.97) outside = false;
+    }
     // GPU 점들: 우주선 위치(광년)와 초점 거리
     {
       const ex = ship.p[0] / LY, ey = ship.p[1] / LY, ez = ship.p[2] / LY;
@@ -1430,6 +1463,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
       else if (b.kind === 'sat') score = d < 3e7 ? 85 : -1;
       else if (b.kind === 'dso' && d < 4000 * LY) score = 26 - d / LY / 400; // 가까운 성운·성단·펄서는 작아도 이름 표시
+      else if (b.kind === 'bubble') score = len(ship.p) > 3e10 * LY ? 80 : -1;
       else if (b.kind === 'gate') score = roadsOn && len(ship.p) < 400 * AU ? 75 : -1;
       else if (b.kind === 'road') score = !roadsOn ? -1 : b.road.star ? (len(ship.p) > 300 * AU && len(ship.p) < 80 * LY && d < 25 * LY ? 40 : -1) : (len(ship.p) < 120 * AU && d < 40 * AU ? 42 : -1);
       else if (b.kind === 'bh') score = d < b.r * 5e4 ? 95 : d < 3e4 * LY ? 24 : b.look[0] > 0 && d < 2e10 * LY ? 12 : -1;
@@ -1493,6 +1527,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   // 위치 설명: 어디쯤 와 있는지 (큰 구조 → 작은 구조)
   function whereText() {
     const dSun = len(ship.p), dGC = len(sub(ship.p, GC));
+    if (dSun > RC) return `관측 가능한 우주 밖 · 가설의 공간 · 지구에서 ${fmtDist(dSun)}`;
     if (dSun < 60 * AU) return `태양계 · 태양에서 ${fmtDist(dSun)}`;
     if (dSun < 2 * LY) return `태양계 바깥(오르트 구름) · 태양에서 ${fmtDist(dSun)}`;
     if (dGC < 60000 * LY) return `우리은하 · 태양에서 ${fmtDist(dSun)} · 은하 중심에서 ${fmtDist(dGC)}`;
@@ -1562,7 +1597,13 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       L.push(['실제 궤적 재현', () => act('journeys', { id: route.m.id })]);
       L.push(['따라가기 그만', () => { route = null; updateActs(); }]);
     }
-    if (len(ship.p) > 4e10 * LY) L.push(['관측 가능한 우주 너머 · 멀티버스로', () => act('multiverse', {})]);
+    if (t && t.kind === 'bubble') L.push([`거품 우주 ${t.name.slice(-8)} 들어가기 (가설)`, () => act('multiverse', { gate: 'bubble', seed: t.seed })]);
+    if (len(ship.p) > 3e10 * LY && (!t || t.kind !== 'bubble')) {
+      let nb = bubbles[0], nd = Infinity; for (const b of bubbles) { const d = len(sub(b.p, ship.p)); if (d < nd) { nd = d; nb = b; } }
+      L.push([`가까운 거품 우주로 · ${nb.name.slice(-8)}`, () => go(nb)]);
+      L.push(['멀티버스 문 열기', () => act('multiverse', {})]);
+    }
+    if (len(ship.p) > RC) L.push(['우리 우주로 돌아가기', () => go(earth)]);
     const sig = L.map((x) => x[0]).join('|');
     if (sig === actSig) return; actSig = sig;
     const box = $('.fl-act'); box.innerHTML = '';
@@ -1600,6 +1641,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const items = [
       ['h', '탐사선 따라가기'],
       ...MISSIONS.map((m) => [m.name, () => startRoute(m), m.way.map((w) => (w[1] === 'pluto' ? '명왕성' : w[1])).filter((x) => typeof x === 'string').join(' → ')]),
+      ['멀티버스 공간으로', () => go(bubbles[0]), '관측 가능한 우주 밖 · 거품 우주들(가설)'],
       ['h', '우주 화면'],
       ['오늘의 우주', () => act('today'), '오늘의 천문 사진·뉴스·오늘 밤 하늘'],
       ['밤하늘', () => act('sky'), '내 위치에서 지금 올려다본 하늘'],
