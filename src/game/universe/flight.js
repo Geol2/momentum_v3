@@ -383,7 +383,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   const RN = 220;
   function roadCurve(A, B) { // 황도면 극좌표로 반지름·각도·높이를 부드럽게 이어 태양을 돌아가는 곡선
     const a = eq2ecl(A.p), b = eq2ecl(B.p), P = new Float64Array(RN * 3);
-    const moon = A.moon || B.moon;
+    const moon = A.moon || B.moon || A.star || B.star; // 지구–달·성간 도로는 살짝 휜 직선
     const rA = Math.hypot(a[0], a[1]), rB = Math.hypot(b[0], b[1]), tA = Math.atan2(a[1], a[0]);
     let dT = Math.atan2(b[1], b[0]) - tA; while (dT > Math.PI) dT -= 2 * Math.PI; while (dT < -Math.PI) dT += 2 * Math.PI;
     for (let i = 0; i < RN; i++) {
@@ -398,8 +398,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     // 행성 안을 지나지 않게 양 끝을 행성 반지름 4배 밖(나들목)에서 끊고 다시 고르게 나눔
     const dA = (i) => Math.hypot(P[i * 3] - A.p[0], P[i * 3 + 1] - A.p[1], P[i * 3 + 2] - A.p[2]), dB = (i) => Math.hypot(P[i * 3] - B.p[0], P[i * 3 + 1] - B.p[1], P[i * 3 + 2] - B.p[2]);
     let i0 = 0, i1 = RN - 1;
-    while (i0 < RN - 2 && dA(i0) < A.r * 4) i0++;
-    while (i1 > i0 + 1 && dB(i1) < B.r * 4) i1--;
+    const endA = A.trim ?? A.r * 4, endB = B.trim ?? B.r * 4;
+    while (i0 < RN - 2 && dA(i0) < endA) i0++;
+    while (i1 > i0 + 1 && dB(i1) < endB) i1--;
     if (i0 === 0 && i1 === RN - 1) return P;
     const Q = new Float64Array(RN * 3);
     for (let i = 0; i < RN; i++) {
@@ -410,15 +411,17 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   }
   function addRoad(an, bn) {
     const A = bodies.find((x) => x.name === an), B = bodies.find((x) => x.name === bn);
-    if (!A || !B) return;
+    if (A && B) addRoadBetween(A, B);
+  }
+  function addRoadBetween(A, B, opt = {}) {
     const P = roadCurve(A, B), cum = new Float64Array(RN);
     for (let i = 1; i < RN; i++) cum[i] = cum[i - 1] + Math.hypot(P[i * 3] - P[i * 3 - 3], P[i * 3 + 1] - P[i * 3 - 2], P[i * 3 + 2] - P[i * 3 - 1]);
     const geo = new THREE.BufferGeometry(), along = new Float32Array(RN);
     for (let i = 0; i < RN; i++) along[i] = cum[i] / cum[RN - 1];
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RN * 3), 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('along', new THREE.BufferAttribute(along, 1));
-    const moon = A.moon || B.moon;
-    const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.8 }, uDash: { value: moon ? 14 : 60 }, uCol: { value: new THREE.Color(0x3dff8f) } }, vertexShader: ROAD_VERT, fragmentShader: ROAD_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const moon = A.moon || B.moon, star = !!opt.star;
+    const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.8 }, uDash: { value: moon ? 14 : star ? 40 : 60 }, uCol: { value: new THREE.Color(star ? 0x7fd4ff : 0x3dff8f) } }, vertexShader: ROAD_VERT, fragmentShader: ROAD_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     const line = new THREE.Line(geo, mat); line.frustumCulled = false; line.renderOrder = 4; scene.add(line);
     // 오가는 빛 점: 초록(바깥쪽으로) · 주황(안쪽으로)
     const M = moon ? 8 : 18, lg = makePoints(M * 2, 5);
@@ -432,16 +435,33 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const r1 = len(A.p), r2 = len(B.p);
     const days = moon ? 3 : Math.PI * Math.sqrt(((r1 + r2) / 2) ** 3 / GM_SUN) / 86400;
     const mid = P.slice(Math.floor(RN / 2) * 3, Math.floor(RN / 2) * 3 + 3);
-    const label = { name: `${an}–${bn} 도로`, kind: 'road', p: Array.from(mid), r: 1, sub: `길이 ${fmtDist(cum[RN - 1])} · 실제 우주선(호만 전이)으로 약 ${days < 400 ? Math.round(days) + '일' : trim(days / 365.25) + '년'}` };
-    const road = { a: A, b: B, P, cum, len: cum[RN - 1], line, mat, lg, M, label, lamps };
+    const lyLen = cum[RN - 1] / LY;
+    const label = star
+      ? { name: opt.name, kind: 'road', p: Array.from(mid), r: 1, sub: `${trim(len(B.p) / LY)}광년 · 빛으로 ${trim(len(B.p) / LY)}년 · 보이저 1호 속도(초속 17km)로 약 ${bigKo(Math.round(lyLen * 17600))}년 · 행성 ${opt.planets}개` }
+      : { name: `${A.name}–${B.name} 도로`, kind: 'road', p: Array.from(mid), r: 1, sub: `길이 ${fmtDist(cum[RN - 1])} · 실제 우주선(호만 전이)으로 약 ${days < 400 ? Math.round(days) + '일' : trim(days / 365.25) + '년'}` };
+    const road = { a: A, b: B, P, cum, len: cum[RN - 1], line, mat, lg, M, label, lamps, star };
     label.road = road;
     bodies.push(label); roads.push(road);
+    return road;
+  }
+  // 성간 도로(1단계): 태양계 출구(태양권계면 약 120 AU)에서 가까운 외계 행성계 8곳으로 — 앞으로 조금씩 늘려 갈 것
+  const STAR_KO = { 'Alpha Centauri': '알파 센타우리', 'GJ 411': '랄랑드 21185', 'GJ 887': '라카유 9352', 'Ross 128': '로스 128', 'Gliese 15': '글리제 15', 'YZ Cet': '고래자리 YZ', 'Epsilon Indi': '인디언자리 엡실론', 'tau Ceti': '고래자리 타우' };
+  function addStarRoads(n = 8) {
+    const exos = bodies.filter((b) => b.kind === 'exo').sort((a, b) => len(a.p) - len(b.p)).slice(0, n);
+    for (const st of exos) {
+      const dir = norm(st.p), J = { name: '태양계 출구', p: dir.map((x) => x * 120 * AU), r: 0, star: true, trim: 0 };
+      const S = { name: st.name, p: st.p, r: st.r, star: true, trim: stopDist(st) };
+      const ko = STAR_KO[st.name] || st.name;
+      const R = addRoadBetween(J, S, { star: true, name: `태양계–${ko} 성간 도로`, planets: (st.sub.match(/행성 (\d+)개/) || [])[1] || '?' });
+      R.b = st; st.starRoad = R;
+    }
   }
   for (let i = 0; i < ROAD_CHAIN.length - 1; i++) addRoad(ROAD_CHAIN[i], ROAD_CHAIN[i + 1]);
   addRoad('지구', '달');
   function drawRoads(now) {
-    const dS = len(ship.p), show = roadsOn && dS < 400 * AU;
+    const dS = len(ship.p);
     for (const R of roads) {
+      const lim = R.star ? 80 * LY : 400 * AU, show = roadsOn && dS < lim;
       R.line.visible = show; R.lg.pts.visible = show; R.lamps.pts.visible = show;
       if (!show) continue;
       const pos = R.line.geometry.attributes.position.array, P = R.P;
@@ -454,8 +474,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       for (let i = 0; i < RN / 2; i++) R.lamps.pos.set(pos.subarray(i * 6, i * 6 + 3), i * 3);
       R.lamps.geo.attributes.position.needsUpdate = true;
       R.mat.uniforms.uTime.value = now / 1000;
-      R.mat.uniforms.uOpacity.value = Math.min(0.85, 0.85 * (400 * AU - dS) / (100 * AU));
-      const g = R.lg, cyc = 22;
+      R.mat.uniforms.uOpacity.value = Math.min(0.85, 0.85 * (lim - dS) / (lim / 4));
+      const g = R.lg, cyc = R.star ? 30 : 22;
       for (let j = 0; j < R.M * 2; j++) {
         let u = (j % R.M) / R.M + (now / 1000) / cyc; u -= Math.floor(u);
         if (j >= R.M) u = 1 - u;
@@ -684,6 +704,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       addSprite(b, d[1] === 'neb' ? [255, 120, 160] : d[1] === 'snr' ? [140, 220, 255] : d[1] === 'pn' ? [120, 255, 200] : [255, 235, 200], DSO_R[d[1]] > 0.01 ? 0.75 : 0);
     }
     dedupeBH();
+    addStarRoads();
     buildDest();
     if (start) startAt(start);
     if (pendingTarget) { ship.target = bodies.find((b) => b.name === pendingTarget) || null; if (!ship.target) ship.auto = false; }
@@ -835,6 +856,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   }
   // 목적지로 자동 비행 시작
   function go(b) {
+    if (b.kind === 'road' && b.road.star) { // 성간 도로: 별 쪽에 가까우면 지구로, 아니면 그 별로
+      const R = b.road;
+      return len(sub(R.b.p, ship.p)) < len(sub(R.a.p, ship.p)) ? goByRoad(earth) : goByRoad(R.b);
+    }
     if (b.kind === 'road') { // 도로 이름: 가까운 끝에서 먼 끝으로
       const R = b.road, near = len(sub(R.a.p, ship.p)) < len(sub(R.b.p, ship.p)) ? R.a : R.b, far = near === R.a ? R.b : R.a;
       return goByRoad(far, near.name);
@@ -842,15 +867,31 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     ship.road = null; ship.escape = null;
     setTarget(b); ship.auto = true; ship.lookGoal = null; view.yaw = 0; view.pitch = 0; $('.b-auto').classList.add('on');
   }
+  function starRoadNear() { // 지금 위치 가까이(2광년 안)에 별 쪽 끝이 있는 성간 도로
+    let best = null, bd = 2 * LY;
+    for (const R of roads) if (R.star) { const d = len(sub(R.b.p, ship.p)); if (d < bd) { bd = d; best = R; } }
+    return best;
+  }
+  function pathFromRoad(R, reverse) {
+    const n = RN, P = new Float64Array(n * 3);
+    for (let k = 0; k < n; k++) { const q = reverse ? n - 1 - k : k; P.set(R.P.subarray(q * 3, q * 3 + 3), k * 3); }
+    const cum = new Float64Array(n);
+    for (let k = 1; k < n; k++) cum[k] = cum[k - 1] + Math.hypot(P[k * 3] - P[k * 3 - 3], P[k * 3 + 1] - P[k * 3 - 2], P[k * 3 + 2] - P[k * 3 - 1]);
+    return { P, cum, n, i: 0, bounds: [{ idx: n - 1, name: reverse ? '태양계 출구' : R.b.name }], said: new Set(), hops: 1 };
+  }
   function goByRoad(target, fromName = nearestPlanetName()) {
-    const path = roadPath(fromName, target.name);
+    let path;
+    const solar = target.kind === 'planet' || target.kind === 'sun';
+    if (target.starRoad) path = pathFromRoad(target.starRoad, false);
+    else if (solar && len(ship.p) > 300 * AU && starRoadNear()) path = pathFromRoad(starRoadNear(), true); // 별에서 태양계 출구까지, 그다음은 보통 비행
+    else path = roadPath(fromName, target.name);
     if (!path) { go(target); return; }
     // 길 위에서 지금 위치와 가장 가까운 점부터
     let bi = 0, bd = Infinity;
     for (let k = 0; k < path.n; k++) { const d = Math.hypot(path.P[k * 3] - ship.p[0], path.P[k * 3 + 1] - ship.p[1], path.P[k * 3 + 2] - ship.p[2]); if (d < bd) { bd = d; bi = k; } }
     path.i = bi;
     setTarget(target); ship.road = path; ship.auto = true; ship.lookGoal = null; view.yaw = 0; view.pitch = 0; $('.b-auto').classList.add('on');
-    toast(`우주 도로로 ${target.name}까지 · ${path.hops}구간 · ${fmtDist(path.cum[path.n - 1] - path.cum[bi])}`);
+    toast(`${target.starRoad || len(ship.p) > 300 * AU ? '성간' : '우주'} 도로로 ${STAR_KO[target.name] || target.name}까지 · ${path.hops}구간 · ${fmtDist(path.cum[path.n - 1] - path.cum[bi])}`);
     updateActs();
   }
 
@@ -1250,7 +1291,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
       else if (b.kind === 'sat') score = d < 3e7 ? 85 : -1;
       else if (b.kind === 'dso' && d < 4000 * LY) score = 26 - d / LY / 400; // 가까운 성운·성단·펄서는 작아도 이름 표시
-      else if (b.kind === 'road') score = roadsOn && len(ship.p) < 120 * AU && d < 40 * AU ? 42 : -1;
+      else if (b.kind === 'road') score = !roadsOn ? -1 : b.road.star ? (len(ship.p) < 80 * LY && d < 25 * LY ? 40 : -1) : (len(ship.p) < 120 * AU && d < 40 * AU ? 42 : -1);
       else if (b.kind === 'bh') score = d < b.r * 5e4 ? 95 : d < 3e4 * LY ? 24 : b.look[0] > 0 && d < 2e10 * LY ? 12 : -1;
       else { const px = (b.r / d) * fp; score = (b.kind === 'deep' || b.kind === 'galaxy' ? px > 6 && px < W * 1.5 : px > 3) ? 20 + Math.min(60, px / 4) - (b.kind === 'deep' ? 15 : 0) : -1; }
       if (b === ship.target) score = 1000;
@@ -1358,6 +1399,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       }
       if (t.kind === 'sun') L.push(['태양계 3D', () => act('solar3d', {})]);
       if (t.kind === 'exo') L.push(['행성계 3D', () => act('system3d', { name: t.name })]);
+      if (t.starRoad && len(sub(t.p, ship.p)) > stopDist(t) * 3) L.push(['성간 도로로 가기', () => goByRoad(t)]);
+      if ((t.kind === 'planet' || t.kind === 'sun') && len(ship.p) > 300 * AU && starRoadNear()) L.push(['성간 도로로 돌아가기', () => goByRoad(t)]);
       if (t.bh || BH_KEY[t.name]) L.push(['블랙홀 체험', () => act('bh', { name: t.name, key: BH_KEY[t.name] })]);
       if (GIANTS.has(t.name)) L.push(['실제 크기 비교 3D', () => act('giant', { name: t.name, ly: t.ly || len(t.p) / LY })]);
     }
