@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { glowTexture } from './closeup.js';
 import { makeShipModel } from './ship-model.js';
 import { loadShip, saveShip, shipOnMap } from './flight-state.js';
+import { koStar, starRoadPlan, WH_LINKS, WH_OFF, wormholeSpots, whRadius, whName, nearestBubble } from './space-links.js';
 import { PROBES, probeDistanceAU } from './outer.js';
 import { MISSIONS } from './journeys.js';
 import { gstime } from 'satellite.js';
@@ -511,14 +512,13 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   for (let i = 0; i < ROAD_CHAIN.length - 1; i++) addRoad(ROAD_CHAIN[i], ROAD_CHAIN[i + 1]);
   addRoad('지구', '달');
   // 성간 도로망(2단계): 가까운 외계 행성계 16곳 — 태양계 출구(약 120 AU)에서 가까운 8곳으로, 그리고 행성계끼리 가장 가까운 이웃 2곳씩
-  const STAR_KO = { 'Alpha Centauri': '알파 센타우리', 'GJ 411': '랄랑드 21185', 'GJ 887': '라카유 9352', 'Ross 128': '로스 128', 'Gliese 15': '글리제 15', 'YZ Cet': '고래자리 YZ', 'Epsilon Indi': '인디언자리 엡실론', 'tau Ceti': '고래자리 타우', 'GJ 273': '루이텐 별', 'Kapteyn': '캅테인 별', 'Wolf 1061': '울프 1061', 'Gliese 876': '글리제 876', 'Gliese 832': '글리제 832', 'Gliese 674': '글리제 674', 'GJ 687': '글리제 687' };
-  const koName = (n) => STAR_KO[n] || n;
+  const koName = koStar;
   const planetsOf = (st) => (st.sub.match(/행성 (\d+)개/) || [])[1] || '?';
   const gates = new Map(); // 태양계 출구(약 120 AU) 마디
   const gateGeo = new THREE.TorusGeometry(1, 0.12, 10, 48), gateMat = new THREE.MeshBasicMaterial({ color: 0xffc04d, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
   disposers.push(() => { gateGeo.dispose(); gateMat.dispose(); });
   function addStarRoads(n = 16) {
-    const exos = bodies.filter((b) => b.kind === 'exo').sort((a, b) => len(a.p) - len(b.p)).slice(0, n);
+    const plan = starRoadPlan(bodies.filter((b) => b.kind === 'exo'), n), exos = plan.nodes; // 3D 은하와 같은 규칙
     const ep = (st) => ({ name: st.name, p: st.p, r: st.r, star: true, trim: stopDist(st) });
     exos.forEach((st, i) => {
       st.starNode = true;
@@ -536,15 +536,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         if (nep) addRoadBetween(nep, { name: gate.name, p: J.p, r: 0, trim: 0, star: true }, { ramp: true, na: '해왕성', nb: gid, ea: nep, eb: gate }); // 살짝 휜 직선으로 곧게 뻗어 나감
       }
     });
-    const seen = new Set();
-    for (const A of exos) {
-      const near = exos.filter((B) => B !== A).sort((x, y) => len(sub(x.p, A.p)) - len(sub(y.p, A.p))).slice(0, 2);
-      for (const B of near) {
-        const key = [A.name, B.name].sort().join('|');
-        if (seen.has(key)) continue; seen.add(key);
-        addRoadBetween(ep(A), ep(B), { star: true, name: `${koName(A.name)}–${koName(B.name)} 성간 도로`, na: A.name, nb: B.name, ea: A, eb: B });
-      }
-    }
+    for (const [A, B] of plan.links) addRoadBetween(ep(A), ep(B), { star: true, name: `${koName(A.name)}–${koName(B.name)} 성간 도로`, na: A.name, nb: B.name, ea: A, eb: B });
   }
   // 매 프레임: 길 점들을 화면 거리로 압축 → 카메라를 향한 띠로 펼침(화면에서 늘 몇 픽셀 굵기)
   function drawRoads(now) {
@@ -833,40 +825,28 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
 
   // ── 웜홀 연결망(가설): 입구 둘이 한 쌍 — 들어가면 짝 입구로 나와요 ──
   // 토성 ↔ 트라피스트-1 ↔ 우리은하 중심, 토성 ↔ 안드로메다 ↔ 거품 우주. 목 반지름은 상상으로 정한 5만 km
-  const WH_A = 5e7; // 기본 목 반지름 — 아주 먼 곳(안드로메다·거품 우주)은 좌표 정밀도 때문에 더 크게
   const whs = [];
   function addWormholes() {
     if (whs.length) return;
     const by = (n) => bodies.find((b) => b.name === n);
     const sat = by('토성'), trap = by('TRAPPIST-1'), sgr = bodies.find((b) => b.bhKey === 'sgra'), m31 = by('안드로메다 은하');
-    const bub = bubbles.slice().sort((a, b) => len(a.p) - len(b.p))[0];
-    // 기준 천체 옆 자리(dist 떨어진, 해·지구 쪽 방향과 비스듬한 곳)
-    const beside = (B, dist, tw = 0) => {
-      const o = norm(B.p.some((x) => x) ? B.p : [1, 0, 0]), side = norm(cross(o, Math.abs(o[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), up = cross(o, side);
-      const c = Math.cos(tw), s2 = Math.sin(tw);
-      return [B.p[0] + (side[0] * c + up[0] * s2) * dist - o[0] * dist * 0.3, B.p[1] + (side[1] * c + up[1] * s2) * dist - o[1] * dist * 0.3, B.p[2] + (side[2] * c + up[2] * s2) * dist - o[2] * dist * 0.3];
-    };
-    const spots = {
-      satA: sat && { at: '토성 근처', p: beside(sat, 2e10, 0) },
-      satB: sat && { at: '토성 근처', p: beside(sat, 2e10, Math.PI) },
-      trapA: trap && { at: '트라피스트-1 근처', p: beside(trap, Math.max(stopDist(trap) * 6, 0.05 * AU), 0.6) },
-      trapB: trap && { at: '트라피스트-1 근처', p: beside(trap, Math.max(stopDist(trap) * 6, 0.05 * AU), 0.6 + Math.PI) },
-      sgr: sgr && { at: '우리은하 중심 근처', p: beside(sgr, sgr.r * 2e4, 1.2) },
-      m31A: m31 && { at: '안드로메다 은하 근처', p: beside(m31, m31.r * 0.35, 0.3) },
-      m31B: m31 && { at: '안드로메다 은하 근처', p: beside(m31, m31.r * 0.35, 0.3 + Math.PI) },
-      bub: bub && { at: `거품 우주 ${bub.name.slice(-8)} 앞`, p: (() => { const o = norm(bub.p); return [bub.p[0] - o[0] * bub.r * 2.2, bub.p[1] - o[1] * bub.r * 2.2, bub.p[2] - o[2] * bub.r * 2.2]; })() },
-    };
-    const pair = (A, B) => {
-      if (!A || !B) return;
-      const short = (x) => x.replace(/ (근처|앞)$/, '');
-      const mk = (S, T) => ({ name: `웜홀 (${short(S.at)} → ${short(T.at)})`, kind: 'wh', wh: true, p: S.p, r: WH_A, at: S.at, sub: `${S.at} · 통과하면 ${T.at}로 · 가설(아인슈타인 방정식의 해 · 음의 에너지가 있어야 열려 있어요)` });
-      const a = mk(A, B), b = mk(B, A); a.to = b; b.to = a;
-      a.r = b.r = Math.max(WH_A, len(A.p) * 4e-14, len(B.p) * 4e-14); // 64비트 좌표 간격의 수백 배 이상으로(아주 먼 곳은 좌표가 듬성듬성해서)
-      a.sub = b.sub = null; a.sub = `${A.at} · 목 반지름 ${fmtDist(a.r)} · 통과하면 ${B.at}로 · 가설(아인슈타인 방정식의 해 · 음의 에너지가 있어야 열려 있어요)`; b.sub = `${B.at} · 목 반지름 ${fmtDist(b.r)} · 통과하면 ${A.at}로 · 가설(아인슈타인 방정식의 해 · 음의 에너지가 있어야 열려 있어요)`;
-      bodies.push(a, b); whs.push(a, b);
+    const bl = nearestBubble(bubbles.map((b) => ({ d: len(b.p), b }))), bub = bl && bl.b;
+    const S = wormholeSpots({ // 3D 은하와 같은 계산(space-links.js)
+      sat: sat && { p: sat.p },
+      trap: trap && { p: trap.p, off: Math.max(stopDist(trap) * 6, WH_OFF.trap) },
+      sgr: sgr && { p: sgr.p, off: sgr.r * WH_OFF.sgrRs },
+      m31: m31 && { p: m31.p, off: m31.r * WH_OFF.m31 },
+      bub: bub && { p: bub.p, r: bub.r, id: bub.name.slice(-8) },
+    });
+    const sub2 = (A, B, r) => `${A.at} · 목 반지름 ${fmtDist(r)} · 통과하면 ${B.at}로 · 가설(아인슈타인 방정식의 해 · 음의 에너지가 있어야 열려 있어요)`;
+    for (const [ka, kb] of WH_LINKS) {
+      const A = S[ka], B = S[kb]; if (!A || !B) continue;
+      const r = whRadius(A, B);
+      const a = { name: whName(A, B), kind: 'wh', wh: true, p: A.p, r, at: A.at, sub: sub2(A, B, r) };
+      const b = { name: whName(B, A), kind: 'wh', wh: true, p: B.p, r, at: B.at, sub: sub2(B, A, r) };
+      a.to = b; b.to = a; bodies.push(a, b); whs.push(a, b);
       addSprite(a, [190, 150, 255], 0.7); addSprite(b, [190, 150, 255], 0.7);
-    };
-    pair(spots.satA, spots.trapA); pair(spots.trapB, spots.sgr); pair(spots.satB, spots.m31A); pair(spots.m31B, spots.bub);
+    }
   }
   let whCool = 0;
   // 웜홀 통과: 들어간 방향 그대로 짝 입구 반대편으로 나옴

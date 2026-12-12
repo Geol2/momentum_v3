@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { bvRgb } from './deep-stars.js';
 import { eclToEq, eqToEclXYZ } from './gaia-tiles.js';
 import galUrl from './galaxies-2mrs.bin?url';
+import { koStar, starRoadPlan, WH_LINKS, WH_OFF, M31_R, wormholeSpots, whName, nearestBubble } from './space-links.js';
+import { loadShip } from './flight-state.js';
 import { buildWeb, cmbShell, LANDMARKS, distanceAtZ, distanceAtLookback, atDistance, R_CMB, R_FIRST, fmtYi } from './deep-universe.js';
 
 const R0 = 26670;           // 태양 ~ 은하 중심 거리 (광년, GRAVITY 2019 ~ 8.18 kpc)
@@ -492,6 +494,74 @@ export function openGalaxy3D(host, opts = {}) {
     addLabel([SUN[0], SUN[1], SUN[2] + 1.6], '오르트 구름 (모형, 약 1.6광년까지)', '#8fb8e8', 0, 12, 4)
     addPick([SUN[0], SUN[1], SUN[2] + 1.0], '오르트 구름', '혜성의 고향으로 생각되는 얼음 천체 껍질 · 약 2천 AU~10만 AU', '직접 관측된 적은 없고, 긴 주기 혜성의 궤도로 존재를 추정 · 보이저 1호도 300년 뒤에야 안쪽 경계에 닿음', 0, 15)
   }
+  // ── 우주선의 길: 성간 도로망 · 웜홀 연결망 · 내 우주선 자리 (우주선 화면과 같은 계산 — space-links.js) ──
+  let linksOn = true;
+  const showLinks = () => linksOn;
+  const linkGroup = new THREE.Group(); scene.add(linkGroup);
+  {
+    const LYm = 9.4607e15, eqM = (ra, dec, ly) => { const a = (ra * Math.PI) / 180, d = (dec * Math.PI) / 180; return [Math.cos(d) * Math.cos(a) * ly * LYm, Math.cos(d) * Math.sin(a) * ly * LYm, Math.sin(d) * ly * LYm]; };
+    const to3 = (p) => eqXYZTo3(p[0] / LYm, p[1] / LYm, p[2] / LYm);
+    const lineMat = (col, op) => new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending });
+    const roadMat = lineMat(0x7fd4ff, 0.75), whMat = lineMat(0xb896ff, 0.8);
+    const dots = new PointBuf(), mouths = new PointBuf();
+    const addCurve = (pts, mat, col, nDots) => {
+      const g = new THREE.BufferGeometry().setFromPoints(pts.map((q) => new THREE.Vector3(...q)));
+      const L = new THREE.Line(g, mat); L.frustumCulled = false; linkGroup.add(L);
+      for (let i = 0; i <= nDots; i++) { const q = pts[Math.round((i / nDots) * (pts.length - 1))]; dots.add(q[0], q[1], q[2], col[0], col[1], col[2], 1e13); }
+    };
+    // 성간 도로망: 가까운 외계 행성계 16곳 — 가까운 8곳은 태양(태양계 출구)과, 서로 이웃 2곳씩
+    if (exo) {
+      const list = exo.rows.map((r) => ({ name: r[0], p: eqM(r[1], r[2], r[3]), ly: r[3], np: r[7].length }));
+      const plan = starRoadPlan(list);
+      const seg = (A, B) => { const a = to3(A), b = to3(B); return [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => [0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * (i / 8))); };
+      for (const st of plan.exits) addCurve(seg([0, 0, 0], st.p), roadMat, [0.5, 0.85, 1], 8);
+      for (const [A, B] of plan.links) addCurve(seg(A.p, B.p), roadMat, [0.5, 0.85, 1], 8);
+      for (const st of plan.nodes) {
+        const P = to3(st.p);
+        addLabel(P, koStar(st.name), '#8fdcff', 0, 260, 5, false, showLinks);
+        addPick(P, `${koStar(st.name)} · 성간 도로 마디`, `태양에서 ${st.ly < 100 ? st.ly.toFixed(1) : Math.round(st.ly)}광년 · 외계 행성 ${st.np}개`, plan.exits.includes(st) ? '태양계 출구에서 바로 이어진 행성계 · 우주선에서 [성간 도로로 가기]로 갈 수 있어요' : '이웃 행성계와 도로로 이어져 있어요 · 우주선에서 [성간 도로로 가기]로 갈 수 있어요', 0, 400);
+      }
+      addLabel([SUN[0], SUN[1] + 6, SUN[2]], `성간 도로망 · 행성계 ${plan.nodes.length}곳 (하늘색 선)`, '#8fdcff', 25, 900, 6, false, showLinks);
+    }
+    // 웜홀 연결망(가설): 짝 입구를 보라 곡선으로
+    const exT = exo?.rows.find((r) => r[0] === 'TRAPPIST-1');
+    const bl = nearestBubble(bubbleLayout(R_CMB));
+    const [bx, by, bz] = bl.dir, bEq = [T[0][0] * bx - T[1][0] * bz + T[2][0] * by, T[0][1] * bx - T[1][1] * bz + T[2][1] * by, T[0][2] * bx - T[1][2] * bz + T[2][2] * by]; // three → 적도 방향
+    const bl2 = Math.hypot(...bEq);
+    const S = wormholeSpots({
+      sat: { p: [0, 0, 0] },
+      trap: { p: exT ? eqM(exT[1], exT[2], exT[3]) : eqM(346.622, -5.041, 40.7), off: WH_OFF.trap },
+      sgr: { p: eqM(266.4168, -29.0078, 26670), off: 4.3e6 * 2953.25 * WH_OFF.sgrRs },
+      m31: { p: eqM(10.685, 41.269, 2.537e6), off: M31_R * WH_OFF.m31 },
+      bub: { p: bEq.map((x) => (x / bl2) * bl.d * LYm), r: bl.r * LYm, id: bl.id },
+    });
+    const RANGE = { satA: [0, 1500], satB: [0, 1500], trapA: [0, 2500], trapB: [0, 2500], sgr: [0, 60000], m31A: [15000, 6e6], m31B: [15000, 6e6], bub: [3e10, 4e11] };
+    const said = new Set();
+    for (const [ka, kb] of WH_LINKS) {
+      const A = S[ka], B = S[kb], a = to3(A.p), b = to3(B.p);
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d);
+      let px = -d[2], pz = d[0], pl = Math.hypot(px, pz) || 1; px /= pl; pz /= pl; // 수평으로 비켜 휘게
+      const c = [(a[0] + b[0]) / 2 + px * L * 0.28, (a[1] + b[1]) / 2 + L * 0.12, (a[2] + b[2]) / 2 + pz * L * 0.28];
+      const pts = []; for (let i = 0; i <= 96; i++) { const t = i / 96, u = 1 - t; pts.push([0, 1, 2].map((k) => u * u * a[k] + 2 * u * t * c[k] + t * t * b[k])); }
+      addCurve(pts, whMat, [0.78, 0.62, 1], 96);
+      for (const [k, X, Y, P] of [[ka, A, B, a], [kb, B, A, b]]) {
+        mouths.add(P[0], P[1], P[2], 0.8, 0.65, 1, 1e13);
+        const grp = k.replace(/[AB]$/, '');
+        if (!said.has(grp)) { said.add(grp); const n = ['sat', 'trap'].includes(grp) ? '웜홀 2곳 · ' : '웜홀 · '; addLabel(P, n + X.at, '#c9b2ff', RANGE[k][0], RANGE[k][1], 7, false, showLinks); }
+        addPick(P, whName(X, Y), `${X.at} → ${Y.at} · 들어가면 짝 입구로 나와요`, '아인슈타인 방정식의 해(엘리스 웜홀) · 음의 에너지가 있어야 열려 있어요 — 가설이에요 · 우주선에서 [목적지]에 "웜홀"을 검색하면 갈 수 있어요', RANGE[k][0], RANGE[k][1] * 2, null, showLinks);
+      }
+    }
+    // 내 우주선: 마지막으로 세워 둔 자리
+    const st = loadShip();
+    if (st) {
+      const P = to3(st.p), far = Math.hypot(...st.p) / LYm;
+      mouths.add(P[0], P[1], P[2], 0.25, 1, 0.55, 1e13);
+      addLabel(P, '내 우주선 · 마지막 자리', '#3dff8f', far < 1 ? 0 : 0, far < 1 ? 60 : Math.max(2000, far * 30), 8, false, showLinks);
+      addPick(P, '내 우주선', far < 0.01 ? '태양계 안에 세워 뒀어요' : `태양에서 ${far < 1e4 ? far.toFixed(far < 10 ? 2 : 0) : Math.round(far).toLocaleString('ko-KR')}광년`, '우주선 타기로 다시 타면 이 자리에서 이어서 날아요', 0, Infinity, null, showLinks);
+    }
+    const dm = pointMaterial({ opacity: 0.9, minPx: 2, maxPx: 3 }), mm = pointMaterial({ opacity: 1, minPx: 8, maxPx: 8 }); mats.push(dm, mm);
+    linkGroup.add(dots.build(dm), mouths.build(mm));
+  }
   // 팔 이름
   const tanP = Math.tan((12 * Math.PI) / 180);
   const armPt = (r0, r) => { const th = Math.PI + Math.log(r / r0) / tanP; return gal3(r * Math.cos(th), r * Math.sin(th), 0); };
@@ -787,20 +857,20 @@ export function openGalaxy3D(host, opts = {}) {
     web: { t: SUN, d: 1.05e11, pitch: 0.38, yaw: 0.6, frame: 'sg', title: '관측 가능한 우주 전체', desc: '지름 약 930억 광년. 가운데 초록 고리 안(약 15억 광년)은 실제로 거리를 잰 은하 지도, 바깥은 같은 모양을 흉내 낸 모형 코스믹 웹. 멀리 볼수록 더 오래전 빛이라 젊고 푸른 은하. 첫 은하들 너머는 암흑 시대, 맨 끝은 우주배경복사(빅뱅 후 38만 년). 노란 이름은 실제로 발견된 거대 구조·가장 먼 은하.' },
     cosmos: { t: SUN, d: 1.45e9, pitch: 0.42, yaw: 0.35, frame: 'sg', title: '근처 우주 · 초은하단 지도', desc: '2MASS 적외선 하늘 탐사(2MRS)로 거리를 잰 실제 은하 약 4만 3천 개. 파란 원반은 초은하면(1억~5억 광년), 하늘색=초은하단 · 노랑=은하 벽 · 빨강=보이드. 가운데 빈 띠는 은하수에 가려 못 보는 곳(회피 영역).' },
   };
-  const ORDER = [['mw', '우리은하'], ['side', '옆모습'], ['gc', '은하 중심'], ['solar', '태양계'], ['sun', '태양 주변'], ['near', '이웃 별'], ['lmc', '대마젤란'], ['m31', '안드로메다'], ['m33', '삼각형자리'], ['lg', '국부은하군'], ['virgo', '처녀자리 은하단'], ['cosmos', '근처 우주'], ['web', '우주 전체'], ['bh', '블랙홀 체험'], ['gaia', 'Gaia 별 985만'], ['rot', '자동회전']];
+  const ORDER = [['mw', '우리은하'], ['side', '옆모습'], ['gc', '은하 중심'], ['solar', '태양계'], ['sun', '태양 주변'], ['near', '이웃 별'], ['lmc', '대마젤란'], ['m31', '안드로메다'], ['m33', '삼각형자리'], ['lg', '국부은하군'], ['virgo', '처녀자리 은하단'], ['cosmos', '근처 우주'], ['web', '우주 전체'], ['bh', '블랙홀 체험'], ['gaia', 'Gaia 별 985만'], ['links', '길·웜홀'], ['rot', '자동회전']];
   const bar = $('.g3-bar');
   for (const [k, name] of ORDER) {
     const b = document.createElement('button'); b.textContent = name; b.dataset.k = k;
-    b.addEventListener('click', () => { if (k === 'bh') { openBH?.('sgra'); } else if (k === 'solar') { onSolar?.(); } else if (k === 'gaia') { gaia?.toggle(); b.classList.toggle('on', !!gaia?.on); if (gaia?.on && dist > 30000) go('sun'); } else if (k === 'rot') { autoRot = !autoRot; b.classList.toggle('on', autoRot); } else go(k); });
+    b.addEventListener('click', () => { if (k === 'bh') { openBH?.('sgra'); } else if (k === 'solar') { onSolar?.(); } else if (k === 'gaia') { gaia?.toggle(); b.classList.toggle('on', !!gaia?.on); if (gaia?.on && dist > 30000) go('sun'); } else if (k === 'rot') { autoRot = !autoRot; b.classList.toggle('on', autoRot); } else if (k === 'links') { linksOn = !linksOn; linkGroup.visible = linksOn; b.classList.toggle('on', linksOn); } else go(k); });
     bar.appendChild(b);
   }
-  bar.querySelector('[data-k="rot"]').classList.add('on');
+  bar.querySelector('[data-k="rot"]').classList.add('on'); bar.querySelector('[data-k="links"]').classList.add('on');
   if (gaia?.on) bar.querySelector('[data-k="gaia"]').classList.add('on');
   let lastGaiaT = 0;
   function go(k, instant = false) {
     const p = PRESETS[k];
     $('.g3-top h3').textContent = p.title; $('.g3-top p').textContent = p.desc;
-    bar.querySelectorAll('button').forEach((b) => b.dataset.k !== 'rot' && b.dataset.k !== 'gaia' && b.dataset.k !== 'bh' && b.classList.toggle('on', b.dataset.k === k));
+    bar.querySelectorAll('button').forEach((b) => b.dataset.k !== 'rot' && b.dataset.k !== 'gaia' && b.dataset.k !== 'bh' && b.dataset.k !== 'links' && b.classList.toggle('on', b.dataset.k === k));
     goal = { target: new THREE.Vector3(...p.t), dist: p.d, pitch: p.pitch, yaw: p.yaw };
     goalFrame = p.frame === 'sg' ? sgQ : idQ;
     if (p.yaw !== undefined) autoRot = false, bar.querySelector('[data-k="rot"]')?.classList.remove('on');
