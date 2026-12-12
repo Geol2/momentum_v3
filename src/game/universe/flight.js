@@ -12,6 +12,7 @@ import { PROBES, probeDistanceAU } from './outer.js';
 import { MISSIONS } from './journeys.js';
 import { gstime } from 'satellite.js';
 import { galaxyModels, GAL } from './galaxy3d.js';
+import { BH_TARGETS, BH_GLSL } from './blackhole.js';
 import { loadDeepStars } from './deep-stars.js';
 import galUrl from './galaxies-2mrs.bin?url';
 import moonUrl from './moon-map.webp?url';
@@ -183,6 +184,70 @@ void main(){ vec3 n=normalize(vN); float l=max(dot(n,uSun),0.0); vec3 c=texture2
  * @param opts.world ux-world 자료(왜소은하·은하단 목록을 씀)
  * @param opts.start 시작할 천체 이름(없으면 지구 옆)
  */
+// 실제 블랙홀 위치(적경·적위·광년)와 모습(원반 밝기·온도·제트)
+const BH_POS = { sgra: [266.4168, -29.0078, 26670], lmc: [80.894, -69.756, 163000], m31: [10.6847, 41.2690, 2.537e6], cena: [201.365, -43.019, 1.2e7],
+  m87: [187.7059, 12.3911, 5.5e7], holm15a: [10.46, -9.30, 7e8], ton618: [186.6, 31.48, 1.82e10], cygx1: [299.5903, 35.2016, 7200], gaiabh3: [294.83, 14.93, 1926], omegacen: [201.697, -47.48, 17000] };
+const BH_LOOK = { sgra: [0.35, 0.55, 0], m87: [1, 0.8, 1], ton618: [1, 1.25, 0.8], cygx1: [1, 1.35, 0.3], cena: [0.8, 0.8, 1], m31: [0.3, 0.5, 0], lmc: [0, 0, 0], holm15a: [0, 0, 0], gaiabh3: [0, 0, 0], omegacen: [0, 0, 0] };
+const RS_SUN = 2953.25; // 태양 질량 블랙홀의 슈바르츠실트 반지름(m)
+// 블랙홀 주변 빛 휘어짐(광선 추적) — 우주선 화면을 배경으로. 단위 rs = 1, 블랙홀 좌표(원반 = xz 평면)
+const BHL_FRAG = `
+uniform sampler2D uScene; uniform vec3 uCam; uniform mat3 uRot; uniform mat3 uRotT; uniform float uTan, uAspect, uTime, uDisk, uHot, uJet;
+varying vec2 vUv;
+${BH_GLSL}
+vec3 sceneDir(vec3 d){ // 블랙홀 좌표 방향 → 화면에 그려진 우주선 장면에서 그 방향의 색
+  vec3 c = uRotT * d;
+  if (c.z > -1e-4) return stars(d) * 0.7;
+  vec2 uv = c.xy / -c.z / vec2(uTan * uAspect, uTan) * 0.5 + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return stars(d) * 0.7; // 화면 밖에서 휘어 들어온 빛은 근사 하늘로
+  return texture2D(uScene, uv).rgb;
+}
+void main(){
+  vec2 q = vUv * 2.0 - 1.0;
+  vec3 dir = normalize(uRot * vec3(q.x * uTan * uAspect, q.y * uTan, -1.0));
+  vec3 pos = uCam; float camR = length(pos);
+  vec3 h3 = cross(pos, dir); float hh = dot(h3, h3), b = sqrt(hh);
+  float toward = dot(dir, -pos);
+  // 멀리 지나가는 빛: 약한 중력 렌즈 해석식(블랙홀 쪽으로 2/b 라디안 꺾임) — 계산이 가벼움
+  if (b > 60.0 || toward < 0.0 && camR > 30.0) {
+    if (toward < 0.0) { gl_FragColor = texture2D(uScene, vUv); return; }
+    vec3 perp = normalize(-pos - dir * toward);
+    float a = 2.0 / b;
+    gl_FragColor = vec4(sceneDir(normalize(dir * cos(a) + perp * sin(a))), 1.0); return;
+  }
+  vec3 vel = dir; vec3 emit = vec3(0.0); float alpha = 1.0;
+  for (int i = 0; i < 700; i++) {
+    float r = length(pos);
+    if (r < 1.0) { alpha = 0.0; break; }
+    float dt = clamp(0.035 * r * r / (r + 2.0), 0.008, 0.05 * r + 1.5);
+    vec3 acc = -1.5 * hh * pos / pow(r, 5.0);
+    vec3 np = pos + vel * dt + 0.5 * acc * dt * dt;
+    vec3 nacc = -1.5 * hh * np / pow(length(np), 5.0);
+    vel += 0.5 * (acc + nacc) * dt;
+    if (uJet > 0.0) {
+      float ay = abs(np.y), rho2 = dot(np.xz, np.xz), w = 0.35 + 0.09 * ay;
+      if (ay > 1.6 && ay < 70.0) emit += alpha * vec3(0.55, 0.75, 1.0) * uJet * exp(-rho2 / (w * w)) * dt * 0.45 * (0.6 + 0.4 * n2(vec2(ay * 1.5 - uTime * 3.0, 0.0))) / (1.0 + ay * 0.04);
+    }
+    if (uDisk > 0.0 && pos.y * np.y < 0.0) {
+      float t = pos.y / (pos.y - np.y); vec3 hit = mix(pos, np, t); float rr = length(hit.xz);
+      if (rr > 3.0 && rr < 16.0) {
+        float ang = atan(hit.z, hit.x), om = 1.0 / pow(rr, 1.5);
+        float aa = ang - uTime * om * 2.5; // ±180° 이음매 안 보이게 섞음
+        float tur = mix(fbm(vec2(rr * 2.2, aa * 3.2)), fbm(vec2(rr * 2.2, (aa - 6.2831853) * 3.2)), smoothstep(2.3, 3.1415927, ang)), streak = 0.55 + 0.75 * tur * tur;
+        float temp = pow(3.0 / rr, 0.75) * (0.85 + 0.3 * tur);
+        vec3 vdisk = normalize(vec3(-hit.z, 0.0, hit.x)) * sqrt(0.5 / rr);
+        float g = sqrt(1.0 - 1.5 / rr) / (1.0 - dot(vdisk, normalize(-vel)));
+        float edge = smoothstep(3.0, 3.25, rr) * smoothstep(16.0, 9.0, rr);
+        emit += bb(temp * g * uHot) * pow(g, 3.0) * streak * edge * 1.7 * uDisk * alpha; alpha *= 0.12;
+        if (alpha < 0.01) break;
+      }
+    }
+    pos = np;
+    if (r > max(80.0, camR * 1.05) && dot(pos, vel) > 0.0) break;
+  }
+  vec3 col = sceneDir(normalize(vel)) * alpha + (vec3(1.0) - exp(-emit * 1.1));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
 const GIANTS = new Set(['스티븐슨 2-18', 'UY 방패자리', '에타 카리나이', '베텔게우스', 'VY 큰개자리']);
 const BH_KEY = { '우리은하 중심': 'sgra', '안드로메다 은하': 'm31', '대마젤란 은하': 'lmc', '오메가 센타우리': 'omegacen' };
 
@@ -219,6 +284,23 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   let W = 1, H = 1;
   const resize = () => { W = root.clientWidth || 1; H = root.clientHeight || 1; renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); };
   const ro = new ResizeObserver(resize); ro.observe(root); resize();
+  // 블랙홀 빛 휘어짐 패스(필요할 때만 만듦)
+  const lens = {
+    rt: null, mat: null, scene: null, cam: null,
+    ensure() {
+      const w = Math.round(W * PR), h = Math.round(H * PR);
+      if (!this.mat) {
+        this.mat = new THREE.ShaderMaterial({
+          uniforms: { uScene: { value: null }, uCam: { value: new THREE.Vector3() }, uRot: { value: new THREE.Matrix3() }, uRotT: { value: new THREE.Matrix3() }, uTan: { value: 0.5 }, uAspect: { value: 1 }, uTime: { value: 0 }, uDisk: { value: 0 }, uHot: { value: 0 }, uJet: { value: 0 } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BHL_FRAG, depthTest: false, depthWrite: false,
+        });
+        this.scene = new THREE.Scene(); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); m.frustumCulled = false; this.scene.add(m);
+        disposers.push(() => { this.rt?.dispose(); this.mat.dispose(); m.geometry.dispose(); });
+      }
+      if (!this.rt || this.rt.width !== w || this.rt.height !== h) { this.rt?.dispose(); this.rt = new THREE.WebGLRenderTarget(w, h); this.mat.uniforms.uScene.value = this.rt.texture; }
+    },
+  };
   const focalPx = () => (H / 2) / Math.tan((camera.fov * DEG) / 2);
 
   // ── 우주선 상태 (위치는 실수 64비트 미터, 화면 장면은 늘 우주선이 원점) ──
@@ -393,12 +475,32 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   for (const d of world?.lgDwarfs || []) if (d.ra != null) bodies.push({ name: d.name, kind: 'galaxy', p: eq(d.ra, d.dec, d.ly * LY), r: 2000 * LY, sub: `${bigKo(d.ly)}광년 · ${d.desc}` });
   for (const d of world?.deepSpace || []) if (d.ra != null && d.kind !== 'void') bodies.push({ name: d.name, kind: 'deep', bh: d.kind === 'bh', p: eq(d.ra, d.dec, d.mly * MLY), r: (DEEP_R[d.kind] || 1) * MLY, sub: `${DEEP_KO[d.kind] || '천체'} · ${bigKo(d.mly * 1e6)}광년 · ${d.desc.replace(/ · 탭하면.*$/, '')}` });
 
+  // 블랙홀(실제 위치·질량) — 가까이 가면 빛이 휘는 모습을 광선 추적으로
+  for (const [key, [ra, dec, ly]] of Object.entries(BH_POS)) {
+    const T = BH_TARGETS[key]; if (!T) continue;
+    const rs = T.mass * RS_SUN;
+    let sd = 0; for (const ch of key) sd = (sd * 31 + ch.charCodeAt(0)) >>> 0;
+    const rnd = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const axis = key === 'sgra' ? NGP : norm([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]); // 원반 축(우리은하 중심은 은하 북극 쪽)
+    const b = { name: T.name, kind: 'bh', bh: true, bhKey: key, p: eq(ra, dec, ly * LY), r: rs, axis, look: BH_LOOK[key] || [0, 0, 0], sub: `${T.sub} · 사건의 지평선 반지름 ${fmtDist(rs)}` };
+    bodies.push(b);
+  }
+  // 같은 블랙홀이 성운·은하단 목록에도 있으면 하나로(이름표·목적지 중복 방지)
+  function dedupeBH() {
+    const bhs = bodies.filter((b) => b.kind === 'bh');
+    for (let i = bodies.length - 1; i >= 0; i--) {
+      const o = bodies[i];
+      if (o.kind === 'bh' || !o.bh) continue;
+      if (bhs.some((h) => len(sub(o.p, h.p)) < len(h.p) * 0.05)) { if (o.sprite) scene.remove(o.sprite); bodies.splice(i, 1); }
+    }
+  }
   // 탐사선(보이저·뉴호라이즌스 등) — 지금 방향(적경·적위)과 거리
   for (const [name, ra, dec, base, rate, desc] of PROBES) {
     const au = probeDistanceAU(base, rate);
     bodies.push({ name, kind: 'probe', p: eq(ra, dec, au * AU), r: 5, sub: `태양에서 ${trim(au)} AU · ${desc}` });
   }
   // 성운·성단·은하 등 반짝이는 덩어리(스프라이트)
+  dedupeBH();
   const glowTex = glowTexture([255, 255, 255]);
   disposers.push(() => glowTex.dispose());
   function addSprite(b, rgb, a = 0.9) {
@@ -406,6 +508,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     b.sprite = new THREE.Sprite(m); b.sprite.renderOrder = 2; b.spriteA = a; scene.add(b.sprite);
   }
   for (const b of bodies) {
+    if (b.kind === 'bh' && b.look[0] > 0) addSprite(b, [255, 170, 90], 0.8); // 원반이 빛나는 블랙홀은 멀리서도 주황 빛점
     if (b.kind === 'deep') addSprite(b, b.name.includes('블랙홀') ? [255, 170, 90] : [200, 210, 255], 0.5);
     if (b.kind === 'galaxy' && !LG.some((g) => g.name === b.name) && b.stopAt == null) addSprite(b, [230, 220, 255], 0.55);
   }
@@ -444,6 +547,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       bodies.push(b);
       addSprite(b, d[1] === 'neb' ? [255, 120, 160] : d[1] === 'snr' ? [140, 220, 255] : d[1] === 'pn' ? [120, 255, 200] : [255, 235, 200], DSO_R[d[1]] > 0.01 ? 0.75 : 0);
     }
+    dedupeBH();
     buildDest();
     if (start) startAt(start);
     if (pendingTarget) { ship.target = bodies.find((b) => b.name === pendingTarget) || null; if (!ship.target) ship.auto = false; }
@@ -462,6 +566,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     if (b.kind === 'star' || b.kind === 'exo') return Math.max(b.r * 40, 0.3 * AU);
     if (b.kind === 'probe') return 2e5;
     if (b.kind === 'sat') return 1500;
+    if (b.kind === 'bh') return b.r * 40;
     return b.r * 2.6;
   }
   function placeNear(b) {
@@ -675,6 +780,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     satInfo = S.counts;
   }
   const fwd = () => tmp.set(0, 0, -1).applyQuaternion(ship.q).toArray();
+  let bhWarned = false;
   let dead = false, raf = 0, last = performance.now(), nearInfo = { d: Infinity, b: null };
   function render(p, R, d) { return [(p[0] - ship.p[0]) / d * R, (p[1] - ship.p[1]) / d * R, (p[2] - ship.p[2]) / d * R]; }
   function frame(now) {
@@ -719,8 +825,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     // 가장 가까운 표면(충돌 방지·속도 제한)
     let dNear = Infinity, bNear = null;
     for (const b of bodies) {
-      if (b.kind !== 'planet' && b.kind !== 'sun') continue;
-      const ds = len(sub(b.p, ship.p)) - b.r; if (ds < dNear) { dNear = ds; bNear = b; }
+      if (b.kind !== 'planet' && b.kind !== 'sun' && b.kind !== 'bh') continue;
+      const ds = len(sub(b.p, ship.p)) - b.r * (b.kind === 'bh' ? 2 : 1); if (ds < dNear) { dNear = ds; bNear = b; }
     }
     if (stars) {
       const P = stars.g.P, R = stars.R;
@@ -736,9 +842,15 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     let want = thrToV(ship.thr), moveDir = fwd(), left = Infinity;
     if (ship.auto && ship.target) {
       // 행성·달은 해가 비치는 쪽(낮)으로 도착하도록, 행성 옆 '해 쪽 지점'을 목표로
-      const tb = ship.target, lit = tb.kind === 'planet';
+      const tb = ship.target, lit = tb.kind === 'planet' || tb.kind === 'bh';
       let tp = tb.p;
-      if (lit) { const sd = norm(sub([0, 0, 0], tb.p)), sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist]; }
+      if (tb.kind === 'planet') { const sd = norm(sub([0, 0, 0], tb.p)), sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist]; }
+      if (tb.kind === 'bh') { // 블랙홀은 원반을 비스듬히(약 11°) 내려다보는 자리로 — 원반 뒤쪽이 휘어 위아래로 보이는 모습
+        const ax = tb.axis, w = sub(ship.p, tb.p), k = w[0] * ax[0] + w[1] * ax[1] + w[2] * ax[2];
+        let sd = norm([w[0] - ax[0] * k, w[1] - ax[1] * k, w[2] - ax[2] * k]);
+        sd = norm([sd[0] * 0.98 + ax[0] * 0.2 * Math.sign(k || 1), sd[1] * 0.98 + ax[1] * 0.2 * Math.sign(k || 1), sd[2] * 0.98 + ax[2] * 0.2 * Math.sign(k || 1)]);
+        const sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist];
+      }
       const toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
       // 기수: 최대 초당 1.6rad로 목적지 쪽으로(위 방향은 기준 '위'에 맞춰 뒤틀리지 않게)
       const upV = Math.abs(dir[0] * refUp[0] + dir[1] * refUp[1] + dir[2] * refUp[2]) > 0.98 ? tmp.set(0, 1, 0).applyQuaternion(ship.q).clone() : new THREE.Vector3(...refUp);
@@ -786,9 +898,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     if (ship.v > 0) ship.p = [ship.p[0] + ship.vd[0] * ship.v * dt, ship.p[1] + ship.vd[1] * ship.v * dt, ship.p[2] + ship.vd[2] * ship.v * dt];
     // 그래도 표면 안으로 들어갔으면 밖으로
     for (const b of bodies) {
-      if (b.kind !== 'planet' && b.kind !== 'sun') continue;
+      if (b.kind !== 'planet' && b.kind !== 'sun' && b.kind !== 'bh') continue;
       const v = sub(ship.p, b.p), d = len(v);
-      const mg = view.third ? 1.08 : 1.02;
+      const mg = b.kind === 'bh' ? 2.2 : view.third ? 1.08 : 1.02;
+      if (b.kind === 'bh' && d < b.r * mg && !bhWarned) { bhWarned = true; toast('사건의 지평선 바로 앞 — 더 들어가면 돌아올 수 없어요 (떨어져 보기는 [블랙홀 체험]에서)'); }
       if (d < b.r * mg) { const n = norm(v); ship.p = [b.p[0] + n[0] * b.r * mg, b.p[1] + n[1] * b.r * mg, b.p[2] + n[2] * b.r * mg]; ship.v = 0; }
     }
     if (ship.lookGoal && !ship.auto) {
@@ -908,7 +1021,24 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     }
     sGeo.attributes.position.needsUpdate = true;
 
-    renderer.render(scene, camera);
+    // 블랙홀이 가까우면(지평선 반지름의 3000배 안) 장면을 텍스처로 그린 뒤 빛 휘어짐 패스
+    let bhA = null, bhD = Infinity;
+    for (const b of bodies) if (b.kind === 'bh') { const d = len(sub(b.p, ship.p)) / b.r; if (d < bhD) { bhD = d; bhA = b; } }
+    if (bhA && bhD < 3000) {
+      lens.ensure();
+      const v = sub(ship.p, bhA.p).map((x) => x / bhA.r);
+      // 블랙홀 좌표: y = 원반 축
+      const yA = bhA.axis, xA = norm(cross(yA, Math.abs(yA[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), zA = cross(xA, yA);
+      const Bt = new THREE.Matrix3().set(xA[0], xA[1], xA[2], yA[0], yA[1], yA[2], zA[0], zA[1], zA[2]); // 적도 → 블랙홀
+      const cam = new THREE.Matrix3().setFromMatrix4(camera.matrixWorld);
+      const R = Bt.clone().multiply(cam), u = lens.mat.uniforms;
+      u.uCam.value.set(xA[0] * v[0] + xA[1] * v[1] + xA[2] * v[2], yA[0] * v[0] + yA[1] * v[1] + yA[2] * v[2], zA[0] * v[0] + zA[1] * v[1] + zA[2] * v[2]);
+      u.uRot.value.copy(R); u.uRotT.value.copy(R).transpose();
+      u.uTan.value = Math.tan((camera.fov * DEG) / 2); u.uAspect.value = camera.aspect; u.uTime.value = now / 1000;
+      [u.uDisk.value, u.uHot.value, u.uJet.value] = bhA.look;
+      renderer.setRenderTarget(lens.rt); renderer.render(scene, camera); renderer.setRenderTarget(null);
+      renderer.render(lens.scene, lens.cam);
+    } else renderer.render(scene, camera);
     drawLabels(appMag);
     drawHud();
     raf = requestAnimationFrame(frame);
@@ -936,6 +1066,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       else if (b.kind === 'probe') score = d < 400 * AU ? 70 : -1;
       else if (b.kind === 'sat') score = d < 3e7 ? 85 : -1;
       else if (b.kind === 'dso' && d < 4000 * LY) score = 26 - d / LY / 400; // 가까운 성운·성단·펄서는 작아도 이름 표시
+      else if (b.kind === 'bh') score = d < b.r * 5e4 ? 95 : d < 3e4 * LY ? 24 : b.look[0] > 0 && d < 2e10 * LY ? 12 : -1;
       else { const px = (b.r / d) * fp; score = (b.kind === 'deep' || b.kind === 'galaxy' ? px > 6 && px < W * 1.5 : px > 3) ? 20 + Math.min(60, px / 4) - (b.kind === 'deep' ? 15 : 0) : -1; }
       if (b === ship.target) score = 1000;
       if (score > 0) cand.push([score, b]);

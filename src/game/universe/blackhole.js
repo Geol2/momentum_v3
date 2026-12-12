@@ -3,11 +3,8 @@
 // 광자 경로: d²x/dλ² = -1.5·h²·x/r⁵ (h = |x × v|) — 일반상대론 궤도 방정식과 같은 휘어짐
 import * as THREE from 'three';
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes; uniform vec3 uCam; uniform mat3 uRot; uniform float uTime; uniform float uDisk; uniform float uHot; uniform float uFov; uniform float uJet;
-uniform float uBeta; uniform float uInside; uniform float uCone; uniform float uR;
-varying vec2 vUv;
+// 광선 추적용 GLSL 함수(배경 별·소용돌이 무늬·흑체 색) — 우주선(flight.js)도 같이 씀
+export const BH_GLSL = `
 float hash(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -32,6 +29,14 @@ vec3 bb(float t){ // 온도(0~1) → 색 (붉은색 → 흰색 → 푸른 흰색
   c = mix(c, vec3(0.75,0.85,1.0), smoothstep(0.85,1.4,t));
   return c*(0.35+1.4*t);
 }
+`;
+
+const FRAG = `
+precision highp float;
+uniform vec2 uRes; uniform vec3 uCam; uniform mat3 uRot; uniform float uTime; uniform float uDisk; uniform float uHot; uniform float uFov; uniform float uJet;
+uniform float uBeta; uniform float uInside; uniform float uCone; uniform float uR;
+varying vec2 vUv;
+${BH_GLSL}
 void main(){
   vec2 uv = (vUv*2.0-1.0)*vec2(uRes.x/uRes.y,1.0)*uFov;
   vec3 dir = normalize(uRot*vec3(uv,-1.0));
@@ -79,7 +84,8 @@ void main(){
       if (rr > 3.0 && rr < 16.0){
         float ang = atan(hit.z,hit.x);
         float om = 1.0/pow(rr,1.5);                                      // 케플러 각속도
-        float tur = fbm(vec2(rr*2.2, (ang - uTime*om*2.5)*3.2));         // 소용돌이 무늬
+        float aa = ang - uTime*om*2.5; // 소용돌이 무늬 — ±180°에서 이음매가 안 보이게 양쪽을 섞음
+        float tur = mix(fbm(vec2(rr*2.2, aa*3.2)), fbm(vec2(rr*2.2, (aa - 6.2831853)*3.2)), smoothstep(2.3, 3.1415927, ang));
         float streak = 0.55 + 0.75*tur*tur;
         float temp = pow(3.0/rr, 0.75)*(0.85+0.3*tur);
         vec3 vdisk = normalize(vec3(-hit.z,0.0,hit.x))*sqrt(0.5/rr);
