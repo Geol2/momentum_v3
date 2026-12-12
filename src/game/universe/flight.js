@@ -538,15 +538,43 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const seq = []; let cur = to;
     while (cur !== from) { const [u, R] = prev.get(cur); seq.unshift([u, cur, R]); cur = u; }
     const pts = [], bounds = [], used = new Set();
-    for (const [u, v, R] of seq) {
+    const nodePos = (id) => (id === 'SUN' ? [0, 0, 0] : bodies.find((b) => b.name === id)?.p);
+    seq.forEach(([u, v, R], si) => {
       const fwdDir = R.na === u;
+      // 앞 구간 끝 → 이 구간 시작 사이: 나들목(행성·별·태양계)을 중심으로 도는 호 — 꺾이거나 행성을 뚫지 않게
+      if (si > 0 && pts.length) {
+        const C = nodePos(u), q0 = fwdDir ? 0 : RN - 1, S = [R.P[q0 * 3], R.P[q0 * 3 + 1], R.P[q0 * 3 + 2]], E = pts.slice(-3);
+        if (C) {
+          const e = sub(E, C), sv = sub(S, C), re = len(e), rsv = len(sv), ue = norm(e), us = norm(sv);
+          const ang = Math.acos(Math.max(-1, Math.min(1, ue[0] * us[0] + ue[1] * us[1] + ue[2] * us[2])));
+          const m = Math.max(4, Math.round(ang * 14));
+          for (let k = 1; k < m; k++) {
+            const t = k / m, sn = Math.sin(ang) || 1, wa = Math.sin((1 - t) * ang) / sn, wb = Math.sin(t * ang) / sn;
+            const dirv = ang < 1e-3 ? ue : norm([ue[0] * wa + us[0] * wb, ue[1] * wa + us[1] * wb, ue[2] * wa + us[2] * wb]), rr = re + (rsv - re) * t;
+            pts.push(C[0] + dirv[0] * rr, C[1] + dirv[1] * rr, C[2] + dirv[2] * rr);
+          }
+        }
+      }
       for (let k = 0; k < RN; k++) { const q = fwdDir ? k : RN - 1 - k; pts.push(R.P[q * 3], R.P[q * 3 + 1], R.P[q * 3 + 2]); }
       bounds.push({ idx: pts.length / 3 - 1, name: v === 'SUN' ? '태양계 출구' : koName(v) });
       used.add(R);
+    });
+    // 남은 꺾임은 이웃 점 평균으로 살짝 다듬기(양 끝은 그대로)
+    for (let pass = 0; pass < 2; pass++) {
+      const src = pts.slice();
+      for (let k = 2; k < pts.length / 3 - 2; k++) for (let c = 0; c < 3; c++) pts[k * 3 + c] = (src[(k - 2) * 3 + c] + src[(k - 1) * 3 + c] * 2 + src[k * 3 + c] * 2 + src[(k + 1) * 3 + c] * 2 + src[(k + 2) * 3 + c]) / 8;
     }
     const n = pts.length / 3, P = new Float64Array(pts), cum = new Float64Array(n);
     for (let k = 1; k < n; k++) cum[k] = cum[k - 1] + Math.hypot(P[k * 3] - P[k * 3 - 3], P[k * 3 + 1] - P[k * 3 - 2], P[k * 3 + 2] - P[k * 3 - 1]);
     return { P, cum, n, i: 0, bounds, said: new Set(), hops: seq.length, roads: used };
+  }
+  // 경로 위 거리 s의 위치와 진행 방향
+  function pathAt(R, sv) {
+    const c = R.cum; let lo = 0, hi = R.n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= sv) lo = m; else hi = m; }
+    const w = Math.max(0, Math.min(1, (sv - c[lo]) / ((c[hi] - c[lo]) || 1))), P = R.P;
+    const p = [P[lo * 3] + (P[hi * 3] - P[lo * 3]) * w, P[lo * 3 + 1] + (P[hi * 3 + 1] - P[lo * 3 + 1]) * w, P[lo * 3 + 2] + (P[hi * 3 + 2] - P[lo * 3 + 2]) * w];
+    return { p, t: norm([P[hi * 3] - P[lo * 3], P[hi * 3 + 1] - P[lo * 3 + 1], P[hi * 3 + 2] - P[lo * 3 + 2]]) };
   }
   // 태양계 도로: 달은 지구에 붙은 마디
   const roadPath = (fromName, toName) => graphPath(fromName, toName);
@@ -1126,24 +1154,31 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         const sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist];
       }
       // 도로 위면: 길 위의 몇 점 앞을 겨냥하고, 남은 길이만큼 속도 — 끝에 다 오면 보통 도착 방식으로
-      let roadLeft = null;
+      let roadLeft = null, roadRail = false;
       if (ship.road) {
-        const R = ship.road, P = R.P, dAt = (k) => Math.hypot(P[k * 3] - ship.p[0], P[k * 3 + 1] - ship.p[1], P[k * 3 + 2] - ship.p[2]);
-        while (R.i < R.n - 1 && dAt(R.i + 1) <= dAt(R.i)) R.i++;
-        for (const bd of R.bounds) if (R.i >= bd.idx - 2 && !R.said.has(bd.name) && bd.name !== koName(tb.name) && bd.name !== tb.name) { R.said.add(bd.name); toast(`${bd.name} 나들목 통과`); }
-        const remain = R.cum[R.n - 1] - R.cum[R.i] + dAt(R.i);
-        if (R.i >= R.n - 6 || remain < stopDist(tb) * 4) ship.road = null;
-        else { const a = Math.min(R.n - 1, R.i + 5); tp = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]]; roadLeft = remain; }
+        // 도로 = 레일: 길에 올라타면(가까워지면) 길 위의 거리 s만 늘려 가며 길을 그대로 따라감 — 빠를 때 길에서 튕겨 나가 맴돌던 것 방지
+        const R = ship.road, total = R.cum[R.n - 1], step = total / R.n;
+        if (R.s == null) R.s = R.cum[R.i];
+        const at = pathAt(R, R.s), off = len(sub(at.p, ship.p));
+        if (!R.rail && off < Math.max(step * 3, ship.v * 0.3, 1e7)) { R.rail = true; toast('도로에 올라탔어요'); }
+        for (const bd of R.bounds) if (R.s >= R.cum[Math.min(bd.idx, R.n - 1)] - step * 2 && !R.said.has(bd.name) && bd.name !== koName(tb.name) && bd.name !== tb.name) { R.said.add(bd.name); toast(`${bd.name} 나들목 통과`); }
+        const remain = total - R.s + (R.rail ? 0 : off);
+        if (remain < stopDist(tb) * 4 || R.s >= total - step) ship.road = null;
+        else {
+          const ahead = pathAt(R, Math.min(total, R.s + Math.max(ship.v * 0.6, step * 4)));
+          tp = R.rail ? ahead.p : at.p; roadLeft = remain; roadRail = R.rail;
+        }
       }
       const toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
       // 기수: 최대 초당 1.6rad로 목적지 쪽으로(위 방향은 기준 '위'에 맞춰 뒤틀리지 않게)
       const upV = Math.abs(dir[0] * refUp[0] + dir[1] * refUp[1] + dir[2] * refUp[2]) > 0.98 ? tmp.set(0, 1, 0).applyQuaternion(ship.q).clone() : new THREE.Vector3(...refUp);
       const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), upV));
-      ship.q.rotateTowards(goal, 1.6 * dt);
+      ship.q.rotateTowards(goal, (roadLeft != null ? 3 : 1.6) * dt);
       const f = fwd(), cosA = f[0] * dir[0] + f[1] * dir[1] + f[2] * dir[2];
       left = roadLeft != null ? roadLeft : lit ? dist : dist - stopDist(ship.target);
       // 기수가 맞을수록 빠르게(돌아서는 동안은 천천히), 남은 거리에 비례해 감속 → 반드시 그 자리에 멈춤
-      const align = Math.max(0, (cosA - 0.4) / 0.6) ** 2;
+      // 도로 위에선 길을 따라 도는 중이라 거의 안 줄임(전에는 꺾일 때마다 멈췄다 다시 가속해 끊겼음)
+      const align = roadRail ? 1 : roadLeft != null ? 0.55 + 0.45 * Math.max(0, Math.min(1, (cosA - 0.3) / 0.7)) : Math.max(0, (cosA - 0.4) / 0.6) ** 2;
       want = Math.max(20, left * 1.3) * align;
       moveDir = dir; // 실제 이동은 목적지 쪽으로(옆으로 새지 않게)
       if (left < Math.max(stopDist(ship.target) * 0.02, 20)) {
@@ -1190,7 +1225,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const vd = ship.vd || (ship.vd = fwd());
     const k = Math.min(1, dt * (ship.auto ? 6 : 3));
     ship.vd = norm([vd[0] + (moveDir[0] - vd[0]) * k, vd[1] + (moveDir[1] - vd[1]) * k, vd[2] + (moveDir[2] - vd[2]) * k]);
-    if (ship.v > 0) ship.p = [ship.p[0] + ship.vd[0] * ship.v * dt, ship.p[1] + ship.vd[1] * ship.v * dt, ship.p[2] + ship.vd[2] * ship.v * dt];
+    if (ship.road && ship.road.rail && ship.auto) {
+      const R = ship.road; R.s = Math.min(R.cum[R.n - 1], R.s + ship.v * dt);
+      const at = pathAt(R, R.s); ship.p = at.p; ship.vd = at.t;
+    } else if (ship.v > 0) ship.p = [ship.p[0] + ship.vd[0] * ship.v * dt, ship.p[1] + ship.vd[1] * ship.v * dt, ship.p[2] + ship.vd[2] * ship.v * dt];
     // 그래도 표면 안으로 들어갔으면 밖으로
     for (const b of bodies) {
       if (b.kind !== 'planet' && b.kind !== 'sun' && b.kind !== 'bh') continue;
