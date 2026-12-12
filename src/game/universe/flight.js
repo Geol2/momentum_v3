@@ -293,7 +293,16 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   const ro = new ResizeObserver(resize); ro.observe(root); resize();
   // 블랙홀 빛 휘어짐 패스(필요할 때만 만듦)
   const lens = {
-    rt: null, mat: null, scene: null, cam: null,
+    rt: null, mat: null, scene: null, cam: null, scale: 1, low: null, blitScene: null, blitMat: null,
+    ensureLow() {
+      const w = Math.max(64, Math.round(W * PR * this.scale)), h = Math.max(64, Math.round(H * PR * this.scale));
+      if (!this.blitMat) {
+        this.blitMat = new THREE.ShaderMaterial({ uniforms: { tex: { value: null } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'uniform sampler2D tex; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tex, vUv); }', depthTest: false, depthWrite: false });
+        this.blitScene = new THREE.Scene(); const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blitMat); m.frustumCulled = false; this.blitScene.add(m);
+        disposers.push(() => { this.low?.dispose(); this.blitMat.dispose(); m.geometry.dispose(); });
+      }
+      if (!this.low || Math.abs(this.low.width - w) > 8 || Math.abs(this.low.height - h) > 8) { this.low?.dispose(); this.low = new THREE.WebGLRenderTarget(w, h); this.blitMat.uniforms.tex.value = this.low.texture; }
+    },
     ensure() {
       const w = Math.round(W * PR), h = Math.round(H * PR);
       if (!this.mat) {
@@ -830,7 +839,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       const R = b.road, near = len(sub(R.a.p, ship.p)) < len(sub(R.b.p, ship.p)) ? R.a : R.b, far = near === R.a ? R.b : R.a;
       return goByRoad(far, near.name);
     }
-    ship.road = null;
+    ship.road = null; ship.escape = null;
     setTarget(b); ship.auto = true; ship.lookGoal = null; view.yaw = 0; view.pitch = 0; $('.b-auto').classList.add('on');
   }
   function goByRoad(target, fromName = nearestPlanetName()) {
@@ -925,7 +934,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     satInfo = S.counts;
   }
   const fwd = () => tmp.set(0, 0, -1).applyQuaternion(ship.q).toArray();
-  let bhWarned = false;
+  let bhWarned = false, fpsEma = 0.016;
   let dead = false, raf = 0, last = performance.now(), nearInfo = { d: Infinity, b: null };
   function render(p, R, d) { return [(p[0] - ship.p[0]) / d * R, (p[1] - ship.p[1]) / d * R, (p[2] - ship.p[2]) / d * R]; }
   function frame(now) {
@@ -934,7 +943,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     // (그 화면의 층(z-index)이 우주선보다 낮아도 보이도록 잠시 우주선을 아래로 내림)
     if (root.nextElementSibling) { root.style.zIndex = '10'; last = now; raf = requestAnimationFrame(frame); return; }
     if (root.style.zIndex) root.style.zIndex = '';
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const rawDt = (now - last) / 1000;
+    const dt = Math.min(0.2, rawDt); last = now; // 화면이 느려도(블랙홀 근처 등) 실제 시간만큼은 움직이게
+    fpsEma = fpsEma * 0.9 + Math.min(0.5, rawDt) * 0.1;
     // ── 회전: 키보드·드래그가 쌓은 회전을 부드럽게 반영(관성) ──
     const kr = 1.3 * dt;
     if (keys.has('ArrowLeft') || keys.has('KeyA')) steer.yaw += kr;
@@ -1026,6 +1037,14 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         updateActs();
       }
     }
+    // 블랙홀 탈출: 바깥쪽으로 돌아서 지평선 반지름 5000배까지 빠르게
+    if (ship.escape) {
+      const B = ship.escape, out = norm(sub(ship.p, B.p)), dR = len(sub(ship.p, B.p));
+      const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...out), new THREE.Vector3(...refUp)));
+      ship.q.rotateTowards(goal, 3 * dt);
+      moveDir = out; want = Math.max(dR * 2.5, B.r);
+      if (dR > B.r * 5000) { ship.escape = null; want = 0; ship.thr = 0; thrIn.value = '0'; toast(`${B.name}에서 빠져나왔어요 · 지평선 반지름의 5000배 거리`); updateActs(); }
+    }
     if (view.boost || keys.has('ShiftLeft') || keys.has('ShiftRight')) want *= 10;
     // ── 속도: 로그로 부드럽게(초당 최대 2.2자리씩 가속, 6자리씩 감속) — 순간이동처럼 튀지 않게 ──
     {
@@ -1044,6 +1063,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         for (const b of bodies) if (b.kind === 'planet' || b.kind === 'sun') dCap = Math.min(dCap, len(sub(b.p, ship.p)) - b.r);
       }
     }
+    // 멀어지는 중이면 막지 않음(블랙홀·행성에서 빠져나올 땐 마음껏)
+    if (bNear && bNear.p) { const to = norm(sub(bNear.p, ship.p)); if (to[0] * moveDir[0] + to[1] * moveDir[1] + to[2] * moveDir[2] < 0.2) dCap = Infinity; }
+    if (ship.escape) dCap = Infinity;
     ship.v = Math.min(ship.v, Math.max(20, dCap * 1.2));
     if (ship.auto) ship.v = Math.min(ship.v, Math.max(20, left * 2)); // 목적지를 지나치지 않게
     // 이동 방향은 기수(또는 목적지) 쪽으로 서서히 — 급회전해도 살짝 미끄러지듯
@@ -1057,7 +1079,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       const v = sub(ship.p, b.p), d = len(v);
       const mg = b.kind === 'bh' ? 2.2 : view.third ? 1.08 : 1.02;
       if (b.kind === 'bh' && d < b.r * mg && !bhWarned) { bhWarned = true; toast('사건의 지평선 바로 앞 — 더 들어가면 돌아올 수 없어요 (떨어져 보기는 [블랙홀 체험]에서)'); }
-      if (d < b.r * mg) { const n = norm(v); ship.p = [b.p[0] + n[0] * b.r * mg, b.p[1] + n[1] * b.r * mg, b.p[2] + n[2] * b.r * mg]; ship.v = 0; }
+      if (d < b.r * mg) {
+        const n = norm(v); ship.p = [b.p[0] + n[0] * b.r * mg, b.p[1] + n[1] * b.r * mg, b.p[2] + n[2] * b.r * mg];
+        if (!ship.vd || ship.vd[0] * n[0] + ship.vd[1] * n[1] + ship.vd[2] * n[2] < 0) ship.v = 0; // 안쪽으로 가던 중일 때만 멈춤
+      }
     }
     if (ship.lookGoal && !ship.auto) {
       const dir = norm(sub(ship.lookGoal, ship.p));
@@ -1192,8 +1217,11 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       u.uRot.value.copy(R); u.uRotT.value.copy(R).transpose();
       u.uTan.value = Math.tan((camera.fov * DEG) / 2); u.uAspect.value = camera.aspect; u.uTime.value = now / 1000;
       [u.uDisk.value, u.uHot.value, u.uJet.value] = bhA.look;
-      renderer.setRenderTarget(lens.rt); renderer.render(scene, camera); renderer.setRenderTarget(null);
-      renderer.render(lens.scene, lens.cam);
+      renderer.setRenderTarget(lens.rt); renderer.render(scene, camera);
+      // 광선 추적은 무거워서, 느려지면(초당 25장 아래) 낮은 해상도로 계산하고 늘려 보여줌
+      if (fpsEma > 0.04) lens.scale = Math.max(0.35, lens.scale * 0.97); else if (fpsEma < 0.025) lens.scale = Math.min(1, lens.scale * 1.01);
+      if (lens.scale > 0.95) { renderer.setRenderTarget(null); renderer.render(lens.scene, lens.cam); }
+      else { lens.ensureLow(); renderer.setRenderTarget(lens.low); renderer.render(lens.scene, lens.cam); renderer.setRenderTarget(null); renderer.render(lens.blitScene, lens.cam); }
     } else renderer.render(scene, camera);
     drawLabels(appMag);
     drawHud();
@@ -1334,6 +1362,15 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       if (GIANTS.has(t.name)) L.push(['실제 크기 비교 3D', () => act('giant', { name: t.name, ly: t.ly || len(t.p) / LY })]);
     }
     if (t !== earth && len(sub(earth.p, ship.p)) < 1e9) L.push(['지구로 들어가기', () => act('enterEarth', {})]);
+    { // 블랙홀 가까이(지평선 반지름 300배 안)면 탈출 버튼
+      let nb = null, nd = Infinity;
+      for (const b of bodies) if (b.kind === 'bh') { const d = len(sub(b.p, ship.p)) / b.r; if (d < nd) { nd = d; nb = b; } }
+      if (nb && nd < 300 && !ship.escape) L.unshift([`블랙홀에서 빠져나가기 (지평선 ${Math.round(nd)}배)`, () => {
+        ship.auto = false; ship.road = null; route = null; $('.b-auto').classList.remove('on');
+        ship.escape = nb; ship.v = Math.max(ship.v, nb.r * 0.5); ship.vd = norm(sub(ship.p, nb.p)); toast('탈출 비행 — 바깥쪽으로 전속력');
+        updateActs();
+      }]);
+    }
     if (route) {
       L.push(['다음 경유지 ▸', () => routeNext()]);
       L.push(['실제 궤적 재현', () => act('journeys', { id: route.m.id })]);
