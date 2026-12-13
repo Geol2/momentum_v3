@@ -596,15 +596,15 @@ export function mountUniverseExplorer(container, opts = {}) {
     if (t.deepStar) return deepInfo(t.deepStar.L.d, t.deepStar.i);
     if (t.sat !== undefined && satSys) return [...satInfo(t.sat), '탭하면 생김새 보기'];
     if (t.lgal) {
-      const B = { 우리은하: ['궁수자리 A* · 태양 질량 430만 배', '탭하면 블랙홀 체험'], 안드로메다: ['M31* · 태양 질량 약 1억 4천만 배', '탭하면 블랙홀 체험'],
-        '삼각형자리 은하': ['중심 블랙홀이 없어요! (있어도 태양의 1,500배 이하)', '큰 은하인데 초대질량 블랙홀이 없는 드문 예'], '대마젤란 은하': ['약 60만 배 블랙홀 (2025년 발견)', '튕겨 나온 초고속 별로 찾아냄 · 탭하면 블랙홀 체험'],
+      const B = { 우리은하: ['궁수자리 A* · 태양 질량 430만 배', '우주선으로 가까이 가면 보여요'], 안드로메다: ['M31* · 태양 질량 약 1억 4천만 배', '우주선으로 가까이 가면 보여요'],
+        '삼각형자리 은하': ['중심 블랙홀이 없어요! (있어도 태양의 1,500배 이하)', '큰 은하인데 초대질량 블랙홀이 없는 드문 예'], '대마젤란 은하': ['약 60만 배 블랙홀 (2025년 발견)', '튕겨 나온 초고속 별로 찾아냄 · 우주선으로 가까이 가면 보여요'],
         '소마젤란 은하': ['중심 블랙홀은 아직 못 찾았어요', ''] }[t.lgal.name] || ['', ''];
       return [t.lgal.name, `중심: ${B[0]}`, B[1]];
     }
     if (t.earthMoon) { const mi = earth.moon; const km = Math.round(Math.hypot(...mi.pos) * 6371); return ['달', `${mi.phase} · 밝은 면 ${Math.round(mi.illum * 100)}% · 지금 ${km.toLocaleString('ko-KR')}km (빛으로 ${(km / 299792).toFixed(2)}초)`, '늘 같은 면이 지구를 향해요(조석 고정) — 자전·공전 모두 27.3일 · 매년 3.8cm씩 멀어지는 중']; }
     if (t.small) return smallInfo(t.small);
     if (t.comet) { const c = t.comet; return [c.name, `${c.kind === 'iso' ? '성간 천체 · 태양계 밖에서 옴' : '혜성'} · 지금 태양에서 ${c.r.toFixed(1)} AU`, c.desc]; }
-    if (t.dso) return [t.dso.name, `${fmtLy(t.dso.ly)} · ${DSO_KO[t.dso.kind]}${GIANT_NAMES.has(t.dso.name) ? ' · 탭하면 실제 크기 비교(3D)' : ''}${t.dso.kind === 'bh' || t.dso.name === '오메가 센타우리' ? ' · 탭하면 블랙홀 체험' : (t.dso.kind === 'psr' || t.dso.kind === 'mag') && sound.on ? ' · ♪ 신호음' : ''}`, t.dso.desc];
+    if (t.dso) return [t.dso.name, `${fmtLy(t.dso.ly)} · ${DSO_KO[t.dso.kind]}${GIANT_NAMES.has(t.dso.name) ? ' · 탭하면 실제 크기 비교(3D)' : ''}${t.dso.kind === 'bh' || t.dso.name === '오메가 센타우리' ? ' · 우주선으로 가까이 가면 보여요' : (t.dso.kind === 'psr' || t.dso.kind === 'mag') && sound.on ? ' · ♪ 신호음' : ''}`, t.dso.desc];
     if (t.gal) return [t.gal.name, `${fmtLy(t.gal.ly)} · 국부은하군`, t.gal.desc];
     if (t.deep && t.deep.kind === 'bh') return [t.deep.name, `${fmtMly(t.deep.mly)}${t.deep.mly > 5000 ? ' (공동 거리)' : ''} · 초대질량 블랙홀`, t.deep.desc];
     if (t.deep) return [t.deep.name, `${fmtMly(t.deep.mly)}${t.deep.kind === 'far' || t.deep.mly > 5000 ? ' (공동 거리)' : ''} · ${DEEP_KO[t.deep.kind]}`, t.deep.desc];
@@ -625,11 +625,9 @@ export function mountUniverseExplorer(container, opts = {}) {
     }
     const hit = best ? best.p : pickSat(x, y, 12) || pickSmall(x, y, 10) || pickDeep(x, y, 10);
     if (hit && hit.sat !== undefined) { soundFor(hit); toast(satInfo(hit.sat).filter(Boolean).join(' · ')); openSat3D(hit.sat); return true; }
-    if (hit && hit.dso && hit.dso.kind === 'bh') { openBH(bhTarget(hit.dso.name)); return true; }
     if (hit && hit.dso && GIANT_NAMES.has(hit.dso.name)) { openCloseup('openGiant3D', { name: hit.dso.name, ly: hit.dso.ly }); return true; }
-    if (hit && hit.deep && hit.deep.kind === 'bh') { openBH(bhTarget(hit.deep.name)); return true; }
-    if (hit && hit.lgal) { const k = { 우리은하: 'sgra', 안드로메다: 'm31', '대마젤란 은하': 'lmc' }[hit.lgal.name]; if (k) { openBH(k); return true; } }
-    if (hit && hit.dso && hit.dso.name === '오메가 센타우리') { toast('오메가 센타우리 중심에 중간질량 블랙홀(태양의 8,200배 이상) — 블랙홀 체험으로'); openBH('omegacen'); return true; }
+    if (hit && hit.lgal) { const k = { 우리은하: 'sgra', 안드로메다: 'm31', '대마젤란 은하': 'lmc' }[hit.lgal.name]; if (k) { toast('중심 블랙홀은 우주선으로 직접 가까이 가면 빛이 휘는 모습이 보여요'); return true; } }
+    if (hit && hit.dso && hit.dso.name === '오메가 센타우리') { toast('오메가 센타우리 중심에 중간질량 블랙홀(태양의 8,200배 이상) — 우주선으로 직접 가까이 가면 보여요'); return true; }
     soundFor(hit);
     const lab = hit && hoverLabel(hit);
     if (!lab) return false;
@@ -1302,7 +1300,7 @@ export function mountUniverseExplorer(container, opts = {}) {
       g3 = openGalaxy3D(root, {
         sky, exo: catalog, layers: starLayers.map((L) => L.d), describeDeep: deepInfo, subscribe: (f) => { g3Listeners.add(f); return () => g3Listeners.delete(f); },
         gaia: { toggle: () => toggleGaia(), get on() { return gaiaOn; }, view: (x0, x1, y0, y1, cell) => { if (gaiaOn) gaia.update(x0, x1, y0, y1, cell); } }, dwarfs: world.lgDwarfs, preset, dsoKo: DSO_KO,
-        describeStar: (i) => hoverLabel({ sky: i }), openBH: (k) => openBH(k), onMultiverse: (seed) => openMV('bubble', seed), onSolar: () => openCloseup('openSolar3D', { date: simDate() }), photoFor: (name) => getPhoto(photoTitle(name)),
+        describeStar: (i) => hoverLabel({ sky: i }), onMultiverse: (seed) => openMV('bubble', seed), onSolar: () => openCloseup('openSolar3D', { date: simDate() }), photoFor: (name) => getPhoto(photoTitle(name)),
         onClose: () => { g3 = null; if (!destroyed) { last = performance.now(); raf = requestAnimationFrame(frame); } },
       });
     } catch (e) { g3 = null; toast('3D 보기를 열 수 없어요'); }

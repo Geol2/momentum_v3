@@ -297,13 +297,37 @@ void main(){
 }`;
 
 const GIANTS = new Set(['스티븐슨 2-18', 'UY 방패자리', '에타 카리나이', '베텔게우스', 'VY 큰개자리']);
-const BH_KEY = { '우리은하 중심': 'sgra', '안드로메다 은하': 'm31', '대마젤란 은하': 'lmc', '오메가 센타우리': 'omegacen' };
 
 /**
  * @param opts.onAction (종류, 자료) — 가까이 보기·블랙홀·멀티버스·비행 계획·오늘의 우주 등 우주 화면의 다른 기능을 열어 달라고 부탁
  * @param opts.onExit 우주 화면 전체 닫기(✕)
  * @param opts.onClose 우주선에서 내려 지도로(정보: 지도 위치)
  */
+// 멀리서 본 블랙홀 그림(빌보드): 검은 그림자 + 빛 고리(광자 고리) + 비스듬한 원반(뒤쪽은 휘어 그림자 위로)
+// hot = 원반이 밝게 빛나는 블랙홀(주황), 아니면 옅은 푸른 고리만 — 가까이 가면 진짜 광선 추적 모습으로 바뀜
+function bhBillboardTexture(hot) {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d'), m = S / 2;
+  const col = hot ? [255, 170, 80] : [150, 190, 255];
+  const rgba = (k, a) => `rgba(${Math.round(col[0] * k)},${Math.round(col[1] * k)},${Math.round(col[2] * k)},${a})`;
+  let gr = g.createRadialGradient(m, m, S * 0.1, m, m, S * 0.5); // 바깥 빛무리
+  gr.addColorStop(0, rgba(1, hot ? 0.55 : 0.35)); gr.addColorStop(0.45, rgba(1, hot ? 0.22 : 0.14)); gr.addColorStop(1, rgba(1, 0));
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  const disk = (from, to) => { // 원반(납작한 타원 고리)
+    g.save(); g.translate(m, m); g.scale(1, 0.24);
+    for (let i = 0; i < 6; i++) { g.strokeStyle = rgba(1 + i * 0.05, (hot ? 0.5 : 0.25) * (1 - i / 7)); g.lineWidth = S * (0.07 - i * 0.009); g.beginPath(); g.arc(0, 0, S * (0.3 + i * 0.012), from, to); g.stroke(); }
+    g.restore();
+  };
+  if (hot) disk(Math.PI, Math.PI * 2); // 원반 뒤쪽
+  if (hot) { // 휘어 그림자 위로 보이는 원반 뒤쪽(아치)
+    g.strokeStyle = rgba(1.05, 0.75); g.lineWidth = S * 0.035; g.beginPath(); g.ellipse(m, m, S * 0.2, S * 0.17, 0, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+  }
+  g.fillStyle = '#000'; g.beginPath(); g.arc(m, m, S * 0.15, 0, Math.PI * 2); g.fill(); // 그림자
+  g.strokeStyle = 'rgba(255,245,225,0.9)'; g.lineWidth = S * 0.012; g.beginPath(); g.arc(m, m, S * 0.158, 0, Math.PI * 2); g.stroke(); // 광자 고리
+  if (hot) disk(0, Math.PI); // 원반 앞쪽(그림자 위로 지나감)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
 export function openFlight(host, { world = null, start = null, onClose, onAction = null, onExit = null, getSats = null } = {}) {
   if (!document.getElementById('fl-style')) { const st = document.createElement('style'); st.id = 'fl-style'; st.textContent = CSS; document.head.appendChild(st); }
   const root = document.createElement('div');
@@ -453,7 +477,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       if (straight) {
         const bend = Math.sin(Math.PI * t) * 0.08 * pl;
         q = [a[0] + (b[0] - a[0]) * t - (b[1] - a[1]) / pl * bend, a[1] + (b[1] - a[1]) * t + (b[0] - a[0]) / pl * bend, a[2] + (b[2] - a[2]) * t];
-      } else { const r = rA + (rB - rA) * e, th = tA + dT * t; q = [r * Math.cos(th), r * Math.sin(th), a[2] + (b[2] - a[2]) * t]; }
+      } else { const r = rA + (rB - rA) * t, th = tA + dT * e; q = [r * Math.cos(th), r * Math.sin(th), a[2] + (b[2] - a[2]) * t]; } // 양 끝은 해에서 바깥(안)쪽으로 곧게, 도는 건 가운데에서 — 이어지는 도로끼리 나들목에서 방향이 맞음(되돌아가는 U턴이 없게)
       P.set(ecl2eq(q), i * 3);
     }
     // 행성·별 안을 지나지 않게 양 끝을 나들목(행성 반지름 4배·별은 도착 거리)에서 끊고 다시 고르게 나눔
@@ -538,9 +562,53 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     });
     for (const [A, B] of plan.links) addRoadBetween(ep(A), ep(B), { star: true, name: `${koName(A.name)}–${koName(B.name)} 성간 도로`, na: A.name, nb: B.name, ea: A, eb: B });
   }
+  // 지금 타고 있는 길: 우주선이 실제로 따라가는 경로(나들목 곡선·다듬기 포함)를 그대로 그린 띠
+  // 원래 도로 띠는 경로와 몇백~몇천 km 어긋날 수 있는데, 화면은 거리를 로그로 줄여서 가까운 어긋남이 크게 보였음(선이 옆으로 튐)
+  // → 우주선 자리를 가운데 점으로, 앞뒤로 로그 간격(가까울수록 촘촘)으로 점을 찍어 우주선 바로 밑을 지나가게
+  const AH = 110, AN = AH * 2 + 1;
+  const actGeo = new THREE.BufferGeometry(), actAlong = new Float32Array(AN * 2), actSide = new Float32Array(AN * 2);
+  for (let i = 0; i < AN; i++) { actSide[2 * i] = -1; actSide[2 * i + 1] = 1; }
+  actGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(AN * 6), 3).setUsage(THREE.DynamicDrawUsage));
+  actGeo.setAttribute('along', new THREE.BufferAttribute(actAlong, 1).setUsage(THREE.DynamicDrawUsage));
+  actGeo.setAttribute('side', new THREE.BufferAttribute(actSide, 1));
+  { const idx = []; for (let i = 0; i < AN - 1; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2); actGeo.setIndex(idx); }
+  const actMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.95 }, uDash: { value: 60 }, uCol: { value: new THREE.Color(0x3dff8f) } }, vertexShader: ROAD_VERT, fragmentShader: ROAD_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const actMesh = new THREE.Mesh(actGeo, actMat); actMesh.frustumCulled = false; actMesh.renderOrder = 5; actMesh.visible = false; scene.add(mainOnly(actMesh));
+  const actC = new Float32Array(AN * 3);
+  disposers.push(() => { actGeo.dispose(); actMat.dispose(); });
+  function drawActiveRoad(now, fp, cx, cy, cz) {
+    const R = ship.road;
+    const on = roadsOn && R && R.rail && R.s != null;
+    actMesh.visible = !!on; if (!on) return false;
+    const tot = R.cum[R.n - 1], s0 = Math.min(R.s, tot);
+    for (let j = -AH; j <= AH; j++) {
+      const room = j > 0 ? tot - s0 : s0, a = Math.abs(j) / AH;
+      const l = j === 0 ? 0 : room > 300 ? 300 * Math.pow(room / 300, a) : room * a;
+      const sv = s0 + Math.sign(j) * l, p = pathAt(R, sv).p, i = j + AH;
+      const dx = p[0] - ship.p[0], dy = p[1] - ship.p[1], dz = p[2] - ship.p[2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, k = comp(d) / d;
+      actC[i * 3] = dx * k; actC[i * 3 + 1] = dy * k; actC[i * 3 + 2] = dz * k;
+      actAlong[2 * i] = actAlong[2 * i + 1] = sv / tot;
+    }
+    const pos = actGeo.attributes.position.array, px = 5 / fp;
+    for (let i = 0; i < AN; i++) {
+      const i0 = Math.max(0, i - 1), i1 = Math.min(AN - 1, i + 1);
+      const tx = actC[i1 * 3] - actC[i0 * 3], ty = actC[i1 * 3 + 1] - actC[i0 * 3 + 1], tz = actC[i1 * 3 + 2] - actC[i0 * 3 + 2];
+      const vx = actC[i * 3] - cx, vy = actC[i * 3 + 1] - cy, vz = actC[i * 3 + 2] - cz, vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
+      let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx; const sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
+      const hw = px * vl; sx = sx / sl * hw; sy = sy / sl * hw; sz = sz / sl * hw;
+      pos[i * 6] = actC[i * 3] - sx; pos[i * 6 + 1] = actC[i * 3 + 1] - sy; pos[i * 6 + 2] = actC[i * 3 + 2] - sz;
+      pos[i * 6 + 3] = actC[i * 3] + sx; pos[i * 6 + 4] = actC[i * 3 + 1] + sy; pos[i * 6 + 5] = actC[i * 3 + 2] + sz;
+    }
+    actGeo.attributes.position.needsUpdate = true; actGeo.attributes.along.needsUpdate = true;
+    actMat.uniforms.uTime.value = now / 1000; actMat.uniforms.uDash.value = Math.max(60, tot / 2e10);
+    actMat.uniforms.uCol.value.setHex(len(ship.p) > 300 * AU ? 0x7fd4ff : 0x3dff8f);
+    return true;
+  }
   // 매 프레임: 길 점들을 화면 거리로 압축 → 카메라를 향한 띠로 펼침(화면에서 늘 몇 픽셀 굵기)
   function drawRoads(now) {
     const dS = len(ship.p), fp = focalPx(), cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    const riding = drawActiveRoad(now, fp, cx, cy, cz);
     for (const g of gates.values()) {
       const show = roadsOn && dS < 3 * LY; g.ring.visible = show; if (!show) continue;
       const v = sub(g.p, ship.p), d = Math.max(len(v), 1), k = comp(d) / d;
@@ -560,6 +628,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       }
       // 태양계 안에서는 성간 도로를 옅고 가늘게(행성 도로가 잘 보이게) — 타고 있는 도로는 굵게
       const onIt = ship.road && ship.road.roads?.has(R), dim = R.star && dS < 300 * AU && !onIt ? 0.3 : 1;
+      if (onIt && riding) R.mesh.visible = false; // 타는 길은 위의 '실제 경로 띠'로 그림
       const pos = R.mesh.geometry.attributes.position.array, px = (onIt ? 5 : 3.2 * (dim < 1 ? 0.6 : 1)) / fp;
       for (let i = 0; i < RN; i++) {
         const i0 = Math.max(0, i - 1), i1 = Math.min(RN - 1, i + 1);
@@ -616,21 +685,37 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const nodePos = (id) => (id === 'SUN' ? [0, 0, 0] : gates.get(id)?.p || bodies.find((b) => b.name === id)?.p);
     seq.forEach(([u, v, R], si) => {
       const fwdDir = R.na === u;
-      // 앞 구간 끝 → 이 구간 시작 사이: 나들목(행성·별·태양계)을 중심으로 도는 호 — 꺾이거나 행성을 뚫지 않게
-      if (si > 0 && pts.length) {
-        const C = nodePos(u), q0 = fwdDir ? 0 : RN - 1, S = [R.P[q0 * 3], R.P[q0 * 3 + 1], R.P[q0 * 3 + 2]], E = pts.slice(-3);
+      // 앞 구간 → 이 구간 사이(지나쳐 가는 나들목): 나들목 가까이는 잘라 내고 두 도로 방향을 잇는 완만한 곡선(에르미트)으로
+      // 행성은 바로 옆(반지름 6배 이상 떨어져)으로 스쳐 지나감 — 예전엔 행성 둘레를 도는 작은 호라 기수가 휙휙 돌았음
+      let skip = 0;
+      if (si > 0 && pts.length > 6) {
+        const C = nodePos(u), nb = bodies.find((b) => b.name === u), nodeR = nb && nb.kind !== 'gate' ? nb.r : 0;
         if (C) {
-          const e = sub(E, C), sv = sub(S, C), re = len(e), rsv = len(sv), ue = norm(e), us = norm(sv);
-          const ang = Math.acos(Math.max(-1, Math.min(1, ue[0] * us[0] + ue[1] * us[1] + ue[2] * us[2])));
-          const m = Math.max(4, Math.round(ang * 14));
+          const q = (k) => { const j = fwdDir ? k : RN - 1 - k; return [R.P[j * 3], R.P[j * 3 + 1], R.P[j * 3 + 2]]; };
+          const Dcut = Math.max(nodeR * 40, Math.min(seq[si - 1][2].len, R.len) * 0.06);
+          while (pts.length > 9 && len(sub(pts.slice(-3), C)) < Dcut) pts.length -= 3;
+          while (skip < RN - 3 && len(sub(q(skip), C)) < Dcut) skip++;
+          const E = pts.slice(-3), din = norm(sub(E, pts.slice(-6, -3))), S = q(skip), dout = norm(sub(q(skip + 1), S));
+          const L = len(sub(S, E)), m = 28, cur = [];
           for (let k = 1; k < m; k++) {
-            const t = k / m, sn = Math.sin(ang) || 1, wa = Math.sin((1 - t) * ang) / sn, wb = Math.sin(t * ang) / sn;
-            const dirv = ang < 1e-3 ? ue : norm([ue[0] * wa + us[0] * wb, ue[1] * wa + us[1] * wb, ue[2] * wa + us[2] * wb]), rr = re + (rsv - re) * t;
-            pts.push(C[0] + dirv[0] * rr, C[1] + dirv[1] * rr, C[2] + dirv[2] * rr);
+            const t = k / m, t2 = t * t, t3 = t2 * t, h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+            cur.push([0, 1, 2].map((c) => h00 * E[c] + h10 * din[c] * L + h01 * S[c] + h11 * dout[c] * L));
           }
+          // 행성에 너무 가까우면 옆으로 살짝 비켜 감(가운데가 가장 많이)
+          const clear = nodeR * 6;
+          if (clear > 0) {
+            let md = Infinity, mp = null; for (const p of cur) { const d = len(sub(p, C)); if (d < md) { md = d; mp = p; } }
+            if (md < clear) {
+              const ch = norm(sub(S, E)); let off = sub(mp, C); const dp = off[0] * ch[0] + off[1] * ch[1] + off[2] * ch[2];
+              off = [off[0] - ch[0] * dp, off[1] - ch[1] * dp, off[2] - ch[2] * dp];
+              const side = len(off) > nodeR * 0.01 ? norm(off) : norm(cross(ch, Math.abs(ch[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+              cur.forEach((p, k) => { const w = Math.sin(Math.PI * ((k + 1) / m)) * (clear - md + nodeR); p[0] += side[0] * w; p[1] += side[1] * w; p[2] += side[2] * w; });
+            }
+          }
+          for (const p of cur) pts.push(p[0], p[1], p[2]);
         }
       }
-      for (let k = 0; k < RN; k++) { const q = fwdDir ? k : RN - 1 - k; pts.push(R.P[q * 3], R.P[q * 3 + 1], R.P[q * 3 + 2]); }
+      for (let k = skip; k < RN; k++) { const q = fwdDir ? k : RN - 1 - k; pts.push(R.P[q * 3], R.P[q * 3 + 1], R.P[q * 3 + 2]); }
       bounds.push({ idx: pts.length / 3 - 1, name: v === 'SUN' ? '태양계 출구' : gates.has(v) ? '태양계 출구' : koName(v) });
       used.add(R);
     });
@@ -694,7 +779,16 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     T3[0][1], T3[2][1], -T3[1][1],
     T3[0][2], T3[2][2], -T3[1][2]);
   const IDM = new THREE.Matrix3();
-  function gpuPoints(buf, frame, { additive = true, opacity = 1, minPx = 0.6, maxPx = 16, fade = [0, 0] } = {}, order = 1) {
+  const glowTex = glowTexture([255, 255, 255]);
+  disposers.push(() => glowTex.dispose());
+  // 멀리서 점 수만~십만 개가 몇 픽셀 안에 겹쳐 그려지면(덧칠) 폰 그래픽이 크게 느려짐 — 화면에서 작아지면 점 대신 빛무리 하나로
+  // 기준 반지름 = 점이 픽셀 하나에 25개쯤 겹치는 크기(점이 많을수록 더 크게 보일 때까지만 점으로)
+  function lodOf({ c, R, rgb = [235, 225, 255], a = 0.8 }, n) {
+    const m = new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const sp = new THREE.Sprite(m); sp.visible = false; sp.renderOrder = 2; scene.add(sp);
+    return { c, R, minPx: Math.max(14, Math.sqrt(n / (Math.PI * 25))), sp, a };
+  }
+  function gpuPoints(buf, frame, { additive = true, opacity = 1, minPx = 0.6, maxPx = 16, fade = [0, 0] } = {}, order = 1, lod = null) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.p, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.c, 3));
@@ -704,18 +798,19 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       vertexShader: GAL_VERT, fragmentShader: GAL_FRAG, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
     const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = order; scene.add(pts);
-    gpuSets.push({ mat, frame });
+    gpuSets.push({ mat, frame, pts, lod: lod && lodOf(lod, buf.s.length) });
     return pts;
   }
   {
     const small = Math.min(innerWidth, innerHeight) < 700 && (navigator.maxTouchPoints || 0) > 0;
     const G = galaxyModels(small ? 0.55 : 1);
     // 가까이선 덩어리가 아니라 별처럼 작게(최대 7px), 멀리선 최소 0.9px로 원반이 보이게
-    gpuPoints(G.mw.stars, 'three', { opacity: 0.75, minPx: 0.9, maxPx: 7, fade: [250, 1800] });
-    gpuPoints(G.mw.dust, 'three', { additive: false, opacity: 0.5, minPx: 1.2, maxPx: 26, fade: [250, 1800] }, 2); // 먼지띠는 별 위에 덮어 어둡게
-    gpuPoints(G.m31.stars, 'three', { opacity: 0.8, maxPx: 8 });
-    gpuPoints(G.m31.dust, 'three', { additive: false, opacity: 0.45, maxPx: 40 }, 2);
-    gpuPoints(G.m33.stars, 'three', { opacity: 0.85 }); gpuPoints(G.lmc.stars, 'three', { opacity: 0.9 }); gpuPoints(G.smc.stars, 'three', { opacity: 0.85 });
+    const M31C = eq(10.685, 41.269, 2.537e6 * LY), M33C = eq(23.462, 30.66, 2.73e6 * LY), LMCC = eq(80.89, -69.76, 1.6e5 * LY), SMCC = eq(13.19, -72.83, 2.0e5 * LY);
+    gpuPoints(G.mw.stars, 'three', { opacity: 0.75, minPx: 0.9, maxPx: 7, fade: [250, 1800] }, 1, { c: GC, R: 5e4 * LY, rgb: [255, 235, 205] });
+    gpuPoints(G.mw.dust, 'three', { additive: false, opacity: 0.5, minPx: 1.2, maxPx: 26, fade: [250, 1800] }, 2, { c: GC, R: 5e4 * LY, a: 0 }); // 먼지띠는 별 위에 덮어 어둡게
+    gpuPoints(G.m31.stars, 'three', { opacity: 0.8, maxPx: 8 }, 1, { c: M31C, R: 1.1e5 * LY });
+    gpuPoints(G.m31.dust, 'three', { additive: false, opacity: 0.45, maxPx: 40 }, 2, { c: M31C, R: 1.1e5 * LY, a: 0 });
+    gpuPoints(G.m33.stars, 'three', { opacity: 0.85 }, 1, { c: M33C, R: 3e4 * LY }); gpuPoints(G.lmc.stars, 'three', { opacity: 0.9 }, 1, { c: LMCC, R: 1.4e4 * LY }); gpuPoints(G.smc.stars, 'three', { opacity: 0.85 }, 1, { c: SMCC, R: 7e3 * LY });
   }
   // 맨눈 밖의 실제 별 약 11만 개(AT-HYG·Gaia) — 다가가면 하나하나 밝아짐
   loadDeepStars().then((d) => {
@@ -730,7 +825,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('absMag', new THREE.BufferAttribute(am, 1));
     const mat = new THREE.ShaderMaterial({ uniforms: { uShip: { value: new THREE.Vector3() }, uM: { value: IDM }, uPR: { value: PR } }, vertexShader: STAR_VERT, fragmentShader: PT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
-    gpuSets.push({ mat, frame: 'eq' });
+    gpuSets.push({ mat, frame: 'eq', pts, lod: lodOf({ c: [0, 0, 0], R: 3000 * LY, a: 0 }, N) });
   }).catch(() => { /* 없어도 됨 */ });
   // ── 멀티버스 공간(가설): 관측 가능한 우주(우주배경복사 껍질, 지금 거리 약 457억 광년) 바깥에 떠 있는 거품 우주들 ──
   // 3D 은하 '우주 전체'와 같은 배치(시드 고정). 크기·위치는 상상이에요 — 관측된 적 없어요.
@@ -764,7 +859,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       b.c.set([k, k * (warm ? 0.92 : 0.97), k * (warm ? 0.8 : 1)], i * 3);
       b.s[i] = 60000 * (0.7 + lum[i] / 255); // 은하 하나 지름 대략(광년)
     }
-    gpuPoints(b, 'eq', { opacity: 1, minPx: 1.2, maxPx: 12 });
+    gpuPoints(b, 'eq', { opacity: 1, minPx: 1.2, maxPx: 12 }, 1, { c: [0, 0, 0], R: 1.5e9 * LY, rgb: [200, 210, 255], a: 0.5 });
   }).catch(() => { /* 없어도 됨 */ });
   const LG = [
     { name: '안드로메다 은하', ra: 10.685, dec: 41.269, ly: 2.537e6, r: 110000, n: 9000, tilt: [0.5, 0.2], sub: '이웃 큰 나선은하 · 약 45억 년 뒤 우리은하와 합쳐져요' },
@@ -821,16 +916,22 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   }
   // 성운·성단·은하 등 반짝이는 덩어리(스프라이트)
   dedupeBH();
-  const glowTex = glowTexture([255, 255, 255]);
-  disposers.push(() => glowTex.dispose());
   function addSprite(b, rgb, a = 0.9) {
     const m = new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255), transparent: true, opacity: a, depthWrite: false, blending: THREE.AdditiveBlending });
     b.sprite = new THREE.Sprite(m); b.sprite.renderOrder = 2; b.spriteA = a; scene.add(b.sprite);
   }
   for (const b of bodies) {
-    if (b.kind === 'bh' && b.look[0] > 0) addSprite(b, [255, 170, 90], 0.8); // 원반이 빛나는 블랙홀은 멀리서도 주황 빛점
     if (b.kind === 'deep') addSprite(b, b.name.includes('블랙홀') ? [255, 170, 90] : [200, 210, 255], 0.5);
     if (b.kind === 'galaxy' && !LG.some((g) => g.name === b.name) && b.stopAt == null) addSprite(b, [230, 220, 255], 0.55);
+  }
+
+  // 블랙홀 빌보드: 멀리서도 '블랙홀이 저기 있다'가 보이게(그림자·고리·원반) — 가까이(지평선의 2000배 안) 가면 광선 추적으로 바뀜
+  const bhTex = [bhBillboardTexture(false), bhBillboardTexture(true)];
+  disposers.push(() => bhTex.forEach((t) => t.dispose()));
+  const bhList = bodies.filter((b) => b.kind === 'bh');
+  for (const b of bhList) {
+    b.bb = new THREE.Sprite(new THREE.SpriteMaterial({ map: bhTex[b.look[0] > 0 ? 1 : 0], transparent: true, depthWrite: false, depthTest: false }));
+    b.bb.renderOrder = 6; b.bb.visible = false; scene.add(mainOnly(b.bb));
   }
 
   // ── 웜홀 연결망(가설): 입구 둘이 한 쌍 — 들어가면 짝 입구로 나와요 ──
@@ -1274,6 +1375,12 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       const s3x = gx - GAL.R0, s3y = gz + GAL.Z0, s3z = -gy, fpx = fp;
       for (const g of gpuSets) {
         const u = g.mat.uniforms;
+        if (g.lod) { // 화면에서 작아지면 점들 대신 빛무리
+          const L = g.lod, v = sub(L.c, E), d = Math.max(len(v), 1), px = (L.R / d) * fp, on = px > L.minPx;
+          g.pts.visible = on; L.sp.visible = !on && L.a > 0;
+          if (L.sp.visible) { const R = comp(d); L.sp.position.set(v[0] / d * R, v[1] / d * R, v[2] / d * R); L.sp.scale.setScalar(Math.max(px * 1.6, 6) / fp * R * 2); L.sp.material.opacity = L.a * Math.min(1, Math.max(0.25, px / L.minPx)); }
+          if (!on) continue;
+        }
         if (g.frame === 'three') u.uShip.value.set(s3x, s3y, s3z); else u.uShip.value.set(ex, ey, ez);
         if (u.uFocal) u.uFocal.value = fpx;
       }
@@ -1415,7 +1522,9 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), upV));
       if (roadRail) {
         // 레일 위: 조금 앞의 길 방향을 보며 부드럽게 — 남은 각도에 비례해 돌되(뚝 멈추지 않게) 초당 1.5rad 넘게는 안 돎(휙 돌지 않게)
-        const R = ship.road, la = pathAt(R, Math.min(R.cum[R.n - 1], R.s + Math.max(ship.v * 0.35, (R.cum[R.n - 1] / R.n) * 1.5))).t;
+        // 바라볼 곳 = 길 위 조금 앞 점(로그로 줄인 화면에서도 방향은 그대로라, 그 점 쪽을 보면 화면의 선을 따라 보게 됨)
+        const R = ship.road, tot2 = R.cum[R.n - 1], here = pathAt(R, R.s), ahd = Math.min(tot2 - R.s, Math.max(ship.v * 0.4, (tot2 / R.n) * 1.5));
+        const la = ahd > 1 ? norm(sub(pathAt(R, R.s + ahd).p, here.p)) : here.t;
         const g2 = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...la), upV));
         ship.q.rotateTowards(g2, Math.min(ship.q.angleTo(g2) * (1 - Math.exp(-dt * 4)), 1.5 * dt));
       } else ship.q.rotateTowards(goal, (roadLeft != null ? 3 : 1.6) * dt);
@@ -1495,7 +1604,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       if (b.kind !== 'planet' && b.kind !== 'sun' && b.kind !== 'bh') continue;
       const v = sub(ship.p, b.p), d = len(v);
       const mg = b.kind === 'bh' ? 2.2 : view.third ? 1.08 : 1.02;
-      if (b.kind === 'bh' && d < b.r * mg && !bhWarned) { bhWarned = true; toast('사건의 지평선 바로 앞 — 더 들어가면 돌아올 수 없어요 (떨어져 보기는 [블랙홀 체험]에서)'); }
+      if (b.kind === 'bh' && d < b.r * mg && !bhWarned) { bhWarned = true; toast('사건의 지평선 바로 앞 — 더 들어가면 돌아올 수 없어요 (빠져나가기 버튼으로 탈출)'); }
       if (d < b.r * mg) {
         const n = norm(v); ship.p = [b.p[0] + n[0] * b.r * mg, b.p[1] + n[1] * b.r * mg, b.p[2] + n[2] * b.r * mg];
         if (!ship.vd || ship.vd[0] * n[0] + ship.vd[1] * n[1] + ship.vd[2] * n[2] < 0) ship.v = 0; // 안쪽으로 가던 중일 때만 멈춤
@@ -1539,6 +1648,19 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     { const dS = len(ship.p); if (dS > RC && !outside) { outside = true; toast('관측 가능한 우주를 벗어났어요 — 여기부터는 가설의 공간(거품 우주들)'); updateActs(); } if (dS < RC * 0.97) outside = false; }
     updateSats();
     drawRoads(now);
+    // 블랙홀 빌보드: 이름이 보일 만한 거리에서, 지평선의 2000배 → 300배로 다가가면 진짜 모습(광선 추적)으로 바꿔 줌
+    {
+      const fp = focalPx();
+      for (const b of bhList) {
+        const v = sub(b.p, ship.p), d = Math.max(len(v), 1), inRange = d < b.r * 5e4 || d < 3e4 * LY || (b.look[0] > 0 && d < 2e10 * LY);
+        const a = inRange ? Math.max(0, Math.min(1, (d / b.r - 300) / 1700)) : 0;
+        b.bb.visible = a > 0.01; if (!b.bb.visible) continue;
+        const R = comp(d), px = Math.min(H * 0.5, Math.max(26, ((b.r * 30) / d) * fp));
+        b.bb.position.set(v[0] / d * R, v[1] / d * R, v[2] / d * R);
+        const vl = Math.hypot(b.bb.position.x - camera.position.x, b.bb.position.y - camera.position.y, b.bb.position.z - camera.position.z);
+        b.bb.scale.setScalar((px / fp) * vl); b.bb.material.opacity = a;
+      }
+    }
     // 속도선
     const vis = ship.v > 0 ? Math.min(140, Math.max(0, Math.log10(ship.v / 50)) * 7) : 0;
     sMat.opacity = Math.min(0.55, vis / 60);
@@ -1740,7 +1862,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
       if (t.starNode && !ship.road && len(sub(t.p, ship.p)) > stopDist(t) * 3 && roadRouteFor(t)) L.push(['성간 도로로 가기', () => goByRoad(t)]);
       if ((t.kind === 'planet' || t.kind === 'sun') && len(ship.p) > 300 * AU && !ship.road && roadRouteFor(t)) L.push(['성간 도로로 돌아가기', () => goByRoad(t)]);
       if (ship.road) L.push(['도로 말고 곧장 가기', () => go(t)]);
-      if (t.bh || BH_KEY[t.name]) L.push(['블랙홀 체험', () => act('bh', { name: t.name, key: BH_KEY[t.name] })]);
+      if (t.kind === 'bh' && len(sub(t.p, ship.p)) > t.r * 3000) L.push(['블랙홀 안내', () => toast(`${t.name} — 직접 날아가서 가까이(사건의 지평선의 수천 배 안) 가면 빛이 휘는 진짜 모습이 보여요 · ${t.sub}`)]);
       if (GIANTS.has(t.name)) L.push(['실제 크기 비교 3D', () => act('giant', { name: t.name, ly: t.ly || len(t.p) / LY })]);
     }
     if (t !== earth && len(sub(earth.p, ship.p)) < 1e9) L.push(['지구로 들어가기', () => act('enterEarth', {})]);
@@ -1834,7 +1956,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   disposers.push(() => clearInterval(actT));
 
   raf = requestAnimationFrame(frame);
-  if (import.meta.env?.DEV) root.__ship = ship; // 개발 서버에서만(움직임 확인용)
+  if (import.meta.env?.DEV) { root.__ship = ship; root.__scene = scene; } // 개발 서버에서만(움직임 확인용)
   // 셰이더 미리 준비: 처음 보이는 순간(블랙홀·웜홀 렌즈, 출구 고리 등) 셰이더를 만드느라 멈칫하던 것 — 시작 3초 뒤 한가할 때
   setTimeout(() => {
     if (dead) return;

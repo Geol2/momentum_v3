@@ -458,7 +458,7 @@ export function openGalaxy3D(host, opts = {}) {
   addLabel([0, 0, 0], '궁수자리 A* · 은하 중심', '#ffe0a8', 0, 400000, 9, true);
   addLabel([0, 0, 0], '우리은하', '#ffe8c0', 400000, 1.5e7, 9, true);
   addPick(SUN, '태양 (우리 태양계)', '은하 중심에서 약 2만 6,670광년', '오리온 돌기(국부 팔) 안쪽 · 은하를 한 바퀴 도는 데 약 2억 3천만 년');
-  addPick([0, 0, 0], '궁수자리 A*', '태양 질량 430만 배 블랙홀 · 탭하면 블랙홀 체험', '주위를 S2 별이 16년마다 공전 · 2022년 EHT가 그림자 촬영', 0, 400000, 'sgra');
+  addPick([0, 0, 0], '궁수자리 A*', '태양 질량 430만 배 블랙홀 · 우주선으로 가까이 가면 보여요', '주위를 S2 별이 16년마다 공전 · 2022년 EHT가 그림자 촬영', 0, 400000, 'sgra');
   // ── 태양 이웃: 가장 가까운 별들 (거리는 시차 측정값) — 아주 가까이 확대했을 때 ──
   const NEAR = [
     ['프록시마 센타우리', 217.43, -62.68, 4.24, '가장 가까운 별 · 적색 왜성 · 생명 가능 지대 행성 프록시마 b'],
@@ -588,13 +588,13 @@ export function openGalaxy3D(host, opts = {}) {
   {
     const OC = eqTo3(201.697, -47.479, 17090);
     const BHS = [
-      [M31, '◉ M31* 블랙홀', '안드로메다 중심 블랙홀', '태양 질량 약 1억 4천만 배 · 탭하면 블랙홀 체험', 'm31', 20000, 3e6],
-      [LMC, '◉ 대마젤란 블랙홀', '대마젤란 은하 중심 블랙홀', '태양 질량 약 60만 배 (2025년, 초고속 별로 찾음) · 탭하면 블랙홀 체험', 'lmc', 5000, 1e6],
+      [M31, '◉ M31* 블랙홀', '안드로메다 중심 블랙홀', '태양 질량 약 1억 4천만 배 · 우주선으로 가까이 가면 보여요', 'm31', 20000, 3e6],
+      [LMC, '◉ 대마젤란 블랙홀', '대마젤란 은하 중심 블랙홀', '태양 질량 약 60만 배 (2025년, 초고속 별로 찾음) · 우주선으로 가까이 가면 보여요', 'lmc', 5000, 1e6],
       [M33, '삼각형자리: 중심 블랙홀 없음', '삼각형자리 은하 중심', '초대질량 블랙홀이 없어요 — 있어도 태양의 1,500배 이하', null, 20000, 3e6],
-      [OC, '◉ 오메가 센타우리 중간질량 블랙홀', '오메가 센타우리 중심', '태양의 8,200배 이상 「중간질량 블랙홀」 (2024) · 탭하면 블랙홀 체험', 'omegacen', 0, 120000],
-      [eqTo3(187.706, 12.391, 54e6), '◉ M87* 블랙홀', 'M87* (처녀자리 은하단)', '태양 질량 65억 배 · 최초의 블랙홀 사진 · 탭하면 블랙홀 체험', 'm87', 2e7, 3e10],
-      [eqTo3(201.365, -43.019, 12e6), '◉ 센타우루스 A 블랙홀', '센타우루스 A', '태양 질량 5,500만 배 · 거대한 제트 · 탭하면 블랙홀 체험', 'cena', 5e6, 3e10],
-      [eqTo3(10.46, -9.30, 700e6), '◉ 홈베리 15A 블랙홀', '홈베리 15A (Abell 85)', '태양 질량 약 400억 배 · 탭하면 블랙홀 체험', 'holm15a', 2e8, 3e10],
+      [OC, '◉ 오메가 센타우리 중간질량 블랙홀', '오메가 센타우리 중심', '태양의 8,200배 이상 「중간질량 블랙홀」 (2024) · 우주선으로 가까이 가면 보여요', 'omegacen', 0, 120000],
+      [eqTo3(187.706, 12.391, 54e6), '◉ M87* 블랙홀', 'M87* (처녀자리 은하단)', '태양 질량 65억 배 · 최초의 블랙홀 사진 · 우주선으로 가까이 가면 보여요', 'm87', 2e7, 3e10],
+      [eqTo3(201.365, -43.019, 12e6), '◉ 센타우루스 A 블랙홀', '센타우루스 A', '태양 질량 5,500만 배 · 거대한 제트 · 우주선으로 가까이 가면 보여요', 'cena', 5e6, 3e10],
+      [eqTo3(10.46, -9.30, 700e6), '◉ 홈베리 15A 블랙홀', '홈베리 15A (Abell 85)', '태양 질량 약 400억 배 · 우주선으로 가까이 가면 보여요', 'holm15a', 2e8, 3e10],
     ];
     for (const [pos, lab, title, l2, bh, mn, mx] of BHS) { addLabel(pos, lab, bh ? '#c78cff' : '#9aa3c0', mn, mx, 5); addPick(pos, title, l2, '', mn, mx, bh); }
   }
@@ -745,7 +745,7 @@ export function openGalaxy3D(host, opts = {}) {
   const inVirgo = () => virgoOn;
   const VIRGO_GAL = [
     // [이름, 적경, 적위, 거리(백만 광년), 모양(e 타원·s 나선·l 렌즈형), 설명, 블랙홀 체험 키]
-    ['M87', 187.706, 12.391, 53.5, 'e', '은하단 한가운데 거대 타원은하 · 구상성단 약 1만 2천 개 · 5천 광년 제트 · 블랙홀 65억 배 · 탭하면 블랙홀 체험', 'm87'],
+    ['M87', 187.706, 12.391, 53.5, 'e', '은하단 한가운데 거대 타원은하 · 구상성단 약 1만 2천 개 · 5천 광년 제트 · 블랙홀 65억 배 · 우주선으로 가까이 가면 보여요', 'm87'],
     ['M49', 187.445, 8.000, 56, 'e', '은하단에서 가장 밝은 은하 · 남쪽 하위 무리(처녀자리 B)의 중심 · 자기만의 뜨거운 가스 덩어리'],
     ['M86', 186.549, 12.946, 55, 'l', '우리 쪽으로 초속 약 240km로 다가오는 드문 은하 · 은하단 가스를 헤치며 X선 가스 꼬리를 끌고 감'],
     ['M84', 186.265, 12.887, 54, 'e', '마카리안 사슬의 첫 은하 · 중심 블랙홀에서 전파 제트'],
@@ -857,11 +857,11 @@ export function openGalaxy3D(host, opts = {}) {
     web: { t: SUN, d: 1.05e11, pitch: 0.38, yaw: 0.6, frame: 'sg', title: '관측 가능한 우주 전체', desc: '지름 약 930억 광년. 가운데 초록 고리 안(약 15억 광년)은 실제로 거리를 잰 은하 지도, 바깥은 같은 모양을 흉내 낸 모형 코스믹 웹. 멀리 볼수록 더 오래전 빛이라 젊고 푸른 은하. 첫 은하들 너머는 암흑 시대, 맨 끝은 우주배경복사(빅뱅 후 38만 년). 노란 이름은 실제로 발견된 거대 구조·가장 먼 은하.' },
     cosmos: { t: SUN, d: 1.45e9, pitch: 0.42, yaw: 0.35, frame: 'sg', title: '근처 우주 · 초은하단 지도', desc: '2MASS 적외선 하늘 탐사(2MRS)로 거리를 잰 실제 은하 약 4만 3천 개. 파란 원반은 초은하면(1억~5억 광년), 하늘색=초은하단 · 노랑=은하 벽 · 빨강=보이드. 가운데 빈 띠는 은하수에 가려 못 보는 곳(회피 영역).' },
   };
-  const ORDER = [['mw', '우리은하'], ['side', '옆모습'], ['gc', '은하 중심'], ['solar', '태양계'], ['sun', '태양 주변'], ['near', '이웃 별'], ['lmc', '대마젤란'], ['m31', '안드로메다'], ['m33', '삼각형자리'], ['lg', '국부은하군'], ['virgo', '처녀자리 은하단'], ['cosmos', '근처 우주'], ['web', '우주 전체'], ['bh', '블랙홀 체험'], ['gaia', 'Gaia 별 985만'], ['links', '길·웜홀'], ['rot', '자동회전']];
+  const ORDER = [['mw', '우리은하'], ['side', '옆모습'], ['gc', '은하 중심'], ['solar', '태양계'], ['sun', '태양 주변'], ['near', '이웃 별'], ['lmc', '대마젤란'], ['m31', '안드로메다'], ['m33', '삼각형자리'], ['lg', '국부은하군'], ['virgo', '처녀자리 은하단'], ['cosmos', '근처 우주'], ['web', '우주 전체'], ['gaia', 'Gaia 별 985만'], ['links', '길·웜홀'], ['rot', '자동회전']];
   const bar = $('.g3-bar');
   for (const [k, name] of ORDER) {
     const b = document.createElement('button'); b.textContent = name; b.dataset.k = k;
-    b.addEventListener('click', () => { if (k === 'bh') { openBH?.('sgra'); } else if (k === 'solar') { onSolar?.(); } else if (k === 'gaia') { gaia?.toggle(); b.classList.toggle('on', !!gaia?.on); if (gaia?.on && dist > 30000) go('sun'); } else if (k === 'rot') { autoRot = !autoRot; b.classList.toggle('on', autoRot); } else if (k === 'links') { linksOn = !linksOn; linkGroup.visible = linksOn; b.classList.toggle('on', linksOn); } else go(k); });
+    b.addEventListener('click', () => { if (k === 'solar') { onSolar?.(); } else if (k === 'gaia') { gaia?.toggle(); b.classList.toggle('on', !!gaia?.on); if (gaia?.on && dist > 30000) go('sun'); } else if (k === 'rot') { autoRot = !autoRot; b.classList.toggle('on', autoRot); } else if (k === 'links') { linksOn = !linksOn; linkGroup.visible = linksOn; b.classList.toggle('on', linksOn); } else go(k); });
     bar.appendChild(b);
   }
   bar.querySelector('[data-k="rot"]').classList.add('on'); bar.querySelector('[data-k="links"]').classList.add('on');
@@ -909,7 +909,6 @@ export function openGalaxy3D(host, opts = {}) {
       const pt = [e.clientX - r.left, e.clientY - r.top];
       const hit = pick(pt);
       const now = performance.now();
-      if (hit && hit.bh && openBH) { openBH(hit.bh); lastTapT = 0; tapHit = null; return; }
       if (hit && hit.act) { hit.act(); lastTapT = 0; tapHit = null; return; } // 거품 우주 → 멀티버스
       if (hit && now - lastTapT < 350) { goal = { target: hit.pos.clone(), dist: Math.max(60, Math.min(dist, hit.pos.distanceTo(camera.position) * 0.35)) }; }
       lastTapT = now;
