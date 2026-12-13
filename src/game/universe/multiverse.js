@@ -21,6 +21,14 @@ const CSS = `
 .mv-map button{display:block;width:100%;text-align:left;margin:2px 0;font-size:11.5px}
 .mv-warp{position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity .5s;background:radial-gradient(circle at center,rgba(255,255,255,.9),rgba(120,180,255,.25) 30%,rgba(0,0,0,0) 70%)}
 .mv-warp.on{opacity:1}
+.mv .cu-info{pointer-events:auto;max-height:46vh;overflow:auto}
+.mv-sum{margin-top:4px;font-size:11px;line-height:1.5;color:#c8d0c8}
+.mv-more{margin-top:5px;border:1px solid var(--g2);background:rgba(1,22,11,.6);color:var(--g);font:inherit;font-size:10.5px;padding:2px 8px;cursor:pointer}
+.mv .cu-info ul{display:none}.mv .cu-info.open ul{display:block}
+.mv-gates{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(64px + env(safe-area-inset-bottom));width:min(340px,92vw);z-index:5;padding:8px 10px}
+.mv-gates button{display:block;width:100%;text-align:left;margin:3px 0;padding:6px 8px;font-size:12px}
+.mv-gates button small{display:block;color:var(--gd);font-weight:400;font-size:10.5px;margin-top:1px}
+.mv-gates button.on{background:rgba(61,255,143,.22)}
 `
 
 /**
@@ -106,6 +114,17 @@ export function openMultiverse(host, { gate = 'horizon', seed = null, onClose, s
     ]
     S.info(head, sub, [])
     root.querySelector('.cu-info ul').innerHTML = items.map((t) => `<li>${t}</li>`).join('')
+    // 늘 보이는 건 한 줄 요약 + [자세히] — 나머지 설명은 펼쳐야 보임(폰에서 화면을 덮지 않게)
+    const box = root.querySelector('.cu-info')
+    let sum = box.querySelector('.mv-sum'); if (!sum) { sum = document.createElement('div'); sum.className = 'mv-sum'; box.querySelector('.sub').after(sum) }
+    sum.textContent = `${u.life ? '● 생명이 살 수 있을지도' : u.stars ? '○ 별은 있지만 생명은 어려워요' : '○ 별조차 거의 없어요'}${same ? '' : ` · 중력 ${fmtX(c.G)} · 전자기력 ${fmtX(c.alpha)}`}`
+    let more = box.querySelector('.mv-more')
+    if (!more) {
+      more = document.createElement('button'); more.className = 'mv-more'; box.appendChild(more)
+      more.onclick = () => { box.classList.toggle('open'); more.textContent = box.classList.contains('open') ? '접기 ▴' : '자세히 ▾' }
+      if (window.matchMedia('(min-width: 760px)').matches) box.classList.add('open') // 넓은 화면은 펼친 채로
+    }
+    more.textContent = box.classList.contains('open') ? '접기 ▴' : '자세히 ▾'
   }
 
   function go(gateKey, { seed = newSeed(), parent = OUR, gen = 1, record = true } = {}) {
@@ -114,7 +133,7 @@ export function openMultiverse(host, { gate = 'horizon', seed = null, onClose, s
     setTimeout(() => {
       cur = u; build(u); describe(u); st.dist = 1400; st.goalD = 900
       warp.classList.remove('on'); setTimeout(() => sound?.blackhole?.(false), 600)
-      gateBtns.forEach(([k, b]) => b.classList.toggle('on', k === gateKey))
+      gateBtn.textContent = `문: ${GATES[gateKey].name} ▾`; renderGates()
       babyBtn.hidden = !u.stars // 블랙홀이 있어야 아기 우주로 갈 수 있어요
       if (record) {
         mem.visited = [{ gate: u.gate, seed: u.seed, gen: u.gen, parent, id: u.id, life: u.life, at: Date.now() }, ...mem.visited.filter((v) => v.id !== u.id)].slice(0, 30)
@@ -123,12 +142,17 @@ export function openMultiverse(host, { gate = 'horizon', seed = null, onClose, s
     }, 450)
   }
 
-  // ── 아래 버튼 ──
-  const gateBtns = Object.entries(GATES).map(([k, g]) => [k, S.button(g.name, () => go(k))])
-  S.button('같은 문으로 다른 우주', () => go(cur?.gate || gate, cur?.gate === 'bh' ? { parent: cur.consts, gen: cur.gen } : {}))
-  const babyBtn = S.button('이 우주의 블랙홀로', () => go('bh', { parent: cur.consts, gen: (cur.gate === 'bh' ? cur.gen : 0) + 1 }))
-  const mapBtn = S.button('멀티버스 지도', () => { mapBox.hidden = !mapBox.hidden; mapBtn.classList.toggle('on', !mapBox.hidden) })
-  root.querySelector('.cu-note').textContent = '드래그로 돌리기 · 휠/핀치로 다가가기 · 아래 문을 골라 다른 우주로'
+  // ── 아래 버튼(4개까지): 문 고르기(펼침 목록) · 다른 우주 · 블랙홀 속으로(별이 있을 때) · 지도 ──
+  const gateBox = document.createElement('div'); gateBox.className = 'mv-gates mu-frame'; gateBox.hidden = true; root.appendChild(gateBox)
+  const gateBtn = S.button('문 ▾', () => { gateBox.hidden = !gateBox.hidden; mapBox.hidden = true; mapBtn.classList.remove('on'); gateBtn.classList.toggle('on', !gateBox.hidden) })
+  function renderGates() {
+    gateBox.innerHTML = Object.entries(GATES).map(([k, g]) => `<button data-g="${k}" class="${cur?.gate === k ? 'on' : ''}">${g.name}<small>${g.who}</small></button>`).join('')
+  }
+  gateBox.addEventListener('click', (e) => { const b = e.target.closest('button[data-g]'); if (!b) return; gateBox.hidden = true; gateBtn.classList.remove('on'); go(b.dataset.g) })
+  S.button('다른 우주 ↻', () => go(cur?.gate || gate, cur?.gate === 'bh' ? { parent: cur.consts, gen: cur.gen } : {}))
+  const babyBtn = S.button('블랙홀 속으로', () => go('bh', { parent: cur.consts, gen: (cur.gate === 'bh' ? cur.gen : 0) + 1 }))
+  const mapBtn = S.button('지도', () => { mapBox.hidden = !mapBox.hidden; gateBox.hidden = true; gateBtn.classList.remove('on'); mapBtn.classList.toggle('on', !mapBox.hidden) })
+  root.querySelector('.cu-note').textContent = '드래그로 돌리기 · 핀치로 다가가기'
 
   const mapBox = document.createElement('div'); mapBox.className = 'mv-map mu-frame'; mapBox.hidden = true; root.appendChild(mapBox)
   function renderMap() {
