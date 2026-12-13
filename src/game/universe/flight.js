@@ -364,11 +364,11 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   camera.layers.enable(1);
   const mainOnly = (o) => { o.traverse((x) => x.layers.set(1)); return o; };
   const whl = {
-    mat: null, scene: null, cube: null, cubeCam: null, tick: 0, from: null,
+    mat: null, scene: null, cube: null, cubeCam: null, from: null, faces: [], done: 0, at: 0,
     ensure() {
       if (this.mat) return;
       const S = Math.min(512, renderer.capabilities.maxCubemapSize || 512) >= 512 && PR > 1.5 ? 384 : 256;
-      this.cube = new THREE.WebGLCubeRenderTarget(S); this.cubeCam = new THREE.CubeCamera(0.05, 4000, this.cube); this.cubeCam.layers.set(0);
+      this.cube = new THREE.WebGLCubeRenderTarget(S, { generateMipmaps: false, minFilter: THREE.LinearFilter }); this.cubeCam = new THREE.CubeCamera(0.05, 4000, this.cube); this.cubeCam.layers.set(0);
       this.mat = new THREE.ShaderMaterial({
         uniforms: { uScene: { value: null }, uOther: { value: this.cube.texture }, uCam: { value: new THREE.Vector3() }, uRot: { value: new THREE.Matrix3() }, uRotT: { value: new THREE.Matrix3() }, uTan: { value: 0.5 }, uAspect: { value: 1 }, uHave: { value: 0 }, uTime: { value: 0 } },
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: WHL_FRAG, depthTest: false, depthWrite: false,
@@ -588,8 +588,15 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     }
   }
   // 도로 그래프에서 가장 짧은 길(다익스트라) → 길 점들을 이어 붙인 경로
+  const pathMemo = new Map();
   function graphPath(from, to) {
     if (from === to) return null;
+    const key = from + '>' + to;
+    if (!pathMemo.has(key)) pathMemo.set(key, graphPathRaw(from, to));
+    const c = pathMemo.get(key);
+    return c && { ...c, i: 0, said: new Set(), s: undefined, rail: false }; // 탈 때마다 새 진행 상태(점 배열은 같이 씀)
+  }
+  function graphPathRaw(from, to) {
     const dist = new Map([[from, 0]]), prev = new Map(), todo = new Set([from]);
     while (todo.size) {
       let u = null, ud = Infinity; for (const n of todo) { const d = dist.get(n); if (d < ud) { ud = d; u = n; } }
@@ -642,7 +649,10 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= sv) lo = m; else hi = m; }
     const w = Math.max(0, Math.min(1, (sv - c[lo]) / ((c[hi] - c[lo]) || 1))), P = R.P;
     const p = [P[lo * 3] + (P[hi * 3] - P[lo * 3]) * w, P[lo * 3 + 1] + (P[hi * 3 + 1] - P[lo * 3 + 1]) * w, P[lo * 3 + 2] + (P[hi * 3 + 2] - P[lo * 3 + 2]) * w];
-    return { p, t: norm([P[hi * 3] - P[lo * 3], P[hi * 3 + 1] - P[lo * 3 + 1], P[hi * 3 + 2] - P[lo * 3 + 2]]) };
+    // 방향은 양 끝 꼭짓점의 접선(앞뒤 점을 잇는 방향)을 섞어서 — 점을 지날 때마다 기수가 툭 꺾이지 않게
+    const vt = (k) => { const a = Math.max(0, k - 1), b = Math.min(R.n - 1, k + 1); return norm([P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]]); };
+    const ta = vt(lo), tb = vt(hi);
+    return { p, t: norm([ta[0] + (tb[0] - ta[0]) * w, ta[1] + (tb[1] - ta[1]) * w, ta[2] + (tb[2] - ta[2]) * w]) };
   }
   // 태양계 도로: 달은 지구에 붙은 마디
   const roadPath = (fromName, toName) => graphPath(fromName, toName);
@@ -856,7 +866,7 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     ship.through = null; ship.road = null; route = null; ship.escape = null; ship.lookGoal = null;
     if (ship.auto) { ship.auto = false; $('.b-auto').classList.remove('on'); }
     ship.target = null; ship.thr = 0; thrIn.value = '0'; ship.v = Math.min(ship.v, T.r * 0.8);
-    whCool = now + 1500; whl.tick = 0;
+    whCool = now + 1500; whl.from = null;
     const fl = document.createElement('div'); fl.className = 'fl-flash'; root.appendChild(fl); setTimeout(() => fl.remove(), 900);
     toast(`웜홀 통과 → ${T.at} · 뒤돌아보면 건너온 쪽이 보여요`);
     updateActs();
@@ -1306,7 +1316,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     if (root.nextElementSibling) { root.style.zIndex = '10'; last = now; raf = requestAnimationFrame(frame); return; }
     if (root.style.zIndex) root.style.zIndex = '';
     const rawDt = (now - last) / 1000;
-    const dt = Math.min(0.2, rawDt); last = now; // 화면이 느려도(블랙홀 근처 등) 실제 시간만큼은 움직이게
+    // 꾸준히 느리면 실제 시간만큼 움직이고(블랙홀 근처 등), 한 프레임만 툭 늦으면(쓰레기 수거·셰이더 준비) 그만큼 순간이동하지 않게 평소 간격의 2.5배까지만
+    const dt = Math.min(0.2, rawDt, Math.max(1 / 30, fpsEma * 2.5)); last = now;
     fpsEma = fpsEma * 0.9 + Math.min(0.5, rawDt) * 0.1;
     // ── 회전: 키보드·드래그가 쌓은 회전을 부드럽게 반영(관성) ──
     const kr = 1.3 * dt;
@@ -1370,32 +1381,51 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
         const sdist = stopDist(tb); tp = [tb.p[0] + sd[0] * sdist, tb.p[1] + sd[1] * sdist, tb.p[2] + sd[2] * sdist];
       }
       // 도로 위면: 길 위의 몇 점 앞을 겨냥하고, 남은 길이만큼 속도 — 끝에 다 오면 보통 도착 방식으로
-      let roadLeft = null, roadRail = false;
+      let roadLeft = null, roadRail = false, railCap = Infinity;
       if (ship.road) {
         // 도로 = 레일: 길에 올라타면(가까워지면) 길 위의 거리 s만 늘려 가며 길을 그대로 따라감 — 빠를 때 길에서 튕겨 나가 맴돌던 것 방지
         const R = ship.road, total = R.cum[R.n - 1], step = total / R.n;
         if (R.s == null) R.s = R.cum[R.i];
         const at = pathAt(R, R.s), off = len(sub(at.p, ship.p));
-        if (!R.rail && off < Math.max(step * 3, ship.v * 0.3, 1e7)) { R.rail = true; toast('도로에 올라탔어요'); }
+        if (!R.rail && off < Math.max(step * 3, ship.v * 0.3, 1e7)) {
+          // 지금 자리에서 가장 가까운 길 위 점으로 진행 거리를 맞추고, 남은 어긋남은 1초쯤에 걸쳐 녹여 없앰
+          let bk = R.i, bd2 = Infinity;
+          for (let k = Math.max(0, R.i - 40); k < Math.min(R.n, R.i + 400); k++) { const d = Math.hypot(R.P[k * 3] - ship.p[0], R.P[k * 3 + 1] - ship.p[1], R.P[k * 3 + 2] - ship.p[2]); if (d < bd2) { bd2 = d; bk = k; } }
+          R.s = Math.max(R.s, R.cum[bk]); R.offV = sub(ship.p, pathAt(R, R.s).p); R.rail = true; toast('도로에 올라탔어요');
+        }
         for (const bd of R.bounds) { const k = Math.min(bd.idx, R.n - 1); if (R.s >= R.cum[Math.max(0, k - 2)] && !R.said.has(bd.name) && bd.name !== koName(tb.name) && bd.name !== tb.name) { R.said.add(bd.name); toast(`${bd.name} 나들목 통과`); } } // 그 나들목 바로 앞 점을 지날 때(구간마다 점 간격이 달라 전체 평균 간격을 쓰면 한꺼번에 떴음)
         const remain = total - R.s + (R.rail ? 0 : off);
         if (remain < stopDist(tb) * 4 || R.s >= total - step) ship.road = null;
         else {
           const ahead = pathAt(R, Math.min(total, R.s + Math.max(ship.v * 0.6, step * 4)));
           tp = R.rail ? ahead.p : at.p; roadLeft = remain; roadRail = R.rail;
+          // 굽은 곳 앞에선 감속: 앞으로 갈 길의 꺾임을 거리별로 재서, 기수가 초당 1.4rad 안쪽으로 따라 돌 수 있는 속도까지만
+          if (R.rail) {
+            const t0 = at.t, rem = total - R.s;
+            for (let l = step * 0.25; l < rem && l < Math.max(ship.v * 3, step * 8); l *= 2) {
+              const t1 = pathAt(R, R.s + l).t, th = Math.acos(Math.max(-1, Math.min(1, t0[0] * t1[0] + t0[1] * t1[1] + t0[2] * t1[2])));
+              if (th > 0.03) railCap = Math.min(railCap, (1.4 * l) / th);
+            }
+          }
         }
       }
       const toT = sub(tp, ship.p), dist = len(toT), dir = norm(toT);
       // 기수: 최대 초당 1.6rad로 목적지 쪽으로(위 방향은 기준 '위'에 맞춰 뒤틀리지 않게)
       const upV = Math.abs(dir[0] * refUp[0] + dir[1] * refUp[1] + dir[2] * refUp[2]) > 0.98 ? tmp.set(0, 1, 0).applyQuaternion(ship.q).clone() : new THREE.Vector3(...refUp);
       const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), upV));
-      ship.q.rotateTowards(goal, (roadLeft != null ? 3 : 1.6) * dt);
+      if (roadRail) {
+        // 레일 위: 조금 앞의 길 방향을 보며 부드럽게 — 남은 각도에 비례해 돌되(뚝 멈추지 않게) 초당 1.5rad 넘게는 안 돎(휙 돌지 않게)
+        const R = ship.road, la = pathAt(R, Math.min(R.cum[R.n - 1], R.s + Math.max(ship.v * 0.35, (R.cum[R.n - 1] / R.n) * 1.5))).t;
+        const g2 = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...la), upV));
+        ship.q.rotateTowards(g2, Math.min(ship.q.angleTo(g2) * (1 - Math.exp(-dt * 4)), 1.5 * dt));
+      } else ship.q.rotateTowards(goal, (roadLeft != null ? 3 : 1.6) * dt);
       const f = fwd(), cosA = f[0] * dir[0] + f[1] * dir[1] + f[2] * dir[2];
       left = roadLeft != null ? roadLeft : lit ? dist : dist - stopDist(ship.target);
       // 기수가 맞을수록 빠르게(돌아서는 동안은 천천히), 남은 거리에 비례해 감속 → 반드시 그 자리에 멈춤
       // 도로 위에선 길을 따라 도는 중이라 거의 안 줄임(전에는 꺾일 때마다 멈췄다 다시 가속해 끊겼음)
       const align = roadRail ? 1 : roadLeft != null ? 0.55 + 0.45 * Math.max(0, Math.min(1, (cosA - 0.3) / 0.7)) : Math.max(0, (cosA - 0.4) / 0.6) ** 2;
       want = Math.max(20, left * 1.3) * align;
+      if (roadRail) want = Math.min(want, Math.max(20, railCap));
       moveDir = dir; // 실제 이동은 목적지 쪽으로(옆으로 새지 않게)
       if (left < Math.max(stopDist(ship.target) * 0.02, 20)) {
         ship.auto = false; want = 0; ship.v = 0; $('.b-auto').classList.remove('on'); thrIn.value = '0'; ship.thr = 0;
@@ -1451,7 +1481,8 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     const p0 = ship.p;
     if (ship.road && ship.road.rail && ship.auto) {
       const R = ship.road; R.s = Math.min(R.cum[R.n - 1], R.s + ship.v * dt);
-      const at = pathAt(R, R.s); ship.p = at.p; ship.vd = at.t;
+      const at = pathAt(R, R.s); ship.vd = at.t;
+      if (R.offV) { const f = Math.exp(-dt * 2.5); R.offV = [R.offV[0] * f, R.offV[1] * f, R.offV[2] * f]; ship.p = [at.p[0] + R.offV[0], at.p[1] + R.offV[1], at.p[2] + R.offV[2]]; } else ship.p = at.p;
     } else if (ship.v > 0) ship.p = [ship.p[0] + ship.vd[0] * ship.v * dt, ship.p[1] + ship.vd[1] * ship.v * dt, ship.p[2] + ship.vd[2] * ship.v * dt];
     // 웜홀 목을 지났으면(이번 프레임 이동 선분이 목 안을 스치면) 짝 입구로
     if (now > whCool) for (const M of whs) {
@@ -1524,15 +1555,22 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
     for (const b of bodies) if (b.kind === 'bh') { const d = len(sub(b.p, ship.p)) / b.r; if (d < bhD) { bhD = d; bhA = b; } }
     let whA = null, whD = Infinity;
     for (const M of whs) { const d = len(sub(ship.p, M.p)) / M.r; if (d < whD) { whD = d; whA = M; } }
-    if (whA && whD < 300) {
+    if (whA && whD < 150) {
       // 웜홀: 짝 입구 자리에서 본 하늘을 큐브맵으로(세 프레임에 한 번) → 목 안쪽에 비침
       whl.ensure(); lens.ensure();
       const u = whl.mat.uniforms;
-      if (whl.from !== whA) { whl.from = whA; whl.tick = 0; u.uHave.value = 0; }
-      if (whl.tick++ % 3 === 0) {
+      if (whl.from !== whA) { whl.from = whA; whl.faces = [0, 1, 2, 3, 4, 5]; whl.done = 0; u.uHave.value = 0; }
+      if (!whl.faces.length && now - whl.at > 2000) whl.faces = [0, 1, 2, 3, 4, 5]; // 건너편 자리는 그대로라 가끔만 새로
+      if (whl.faces.length) {
+        // 프레임마다 2면씩(한꺼번에 6면을 그리면 그 프레임이 끊겼음)
+        const cc = whl.cubeCam;
+        if (cc.coordinateSystem !== renderer.coordinateSystem) { cc.coordinateSystem = renderer.coordinateSystem; cc.updateCoordinateSystem(); }
+        cc.updateMatrixWorld(true);
         placeScene(whA.to.p, whl.cube.width / 2, now);
-        whl.cubeCam.update(renderer, scene); u.uHave.value = 1;
+        for (const f of whl.faces.splice(0, 2)) { renderer.setRenderTarget(whl.cube, f); renderer.render(scene, cc.children[f]); }
+        renderer.setRenderTarget(null);
         placeScene(ship.p, focalPx(), now);
+        if (!whl.faces.length) { u.uHave.value = 1; whl.at = now; }
       }
       const v = sub(ship.p, whA.p);
       u.uCam.value.set(v[0] / whA.r, v[1] / whA.r, v[2] / whA.r);
@@ -1796,6 +1834,21 @@ export function openFlight(host, { world = null, start = null, onClose, onAction
   disposers.push(() => clearInterval(actT));
 
   raf = requestAnimationFrame(frame);
+  if (import.meta.env?.DEV) root.__ship = ship; // 개발 서버에서만(움직임 확인용)
+  // 셰이더 미리 준비: 처음 보이는 순간(블랙홀·웜홀 렌즈, 출구 고리 등) 셰이더를 만드느라 멈칫하던 것 — 시작 3초 뒤 한가할 때
+  setTimeout(() => {
+    if (dead) return;
+    (window.requestIdleCallback || ((f) => setTimeout(f, 0)))(() => {
+      if (dead) return;
+      try {
+        lens.ensure(); whl.ensure();
+        const warm = renderer.compileAsync ? (sc, cam) => renderer.compileAsync(sc, cam).catch(() => {}) : (sc, cam) => renderer.compile(sc, cam);
+        const hid = []; scene.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } });
+        warm(scene, camera); hid.forEach((o) => { o.visible = false; });
+        warm(lens.scene, lens.cam); warm(whl.scene, lens.cam);
+      } catch { /* 미리 못 해도 처음 쓸 때 만들어짐 */ }
+    });
+  }, 3000);
   function destroy() {
     if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect();
     scene.traverse((o) => { o.geometry?.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.uniforms?.map?.value?.dispose?.(); m.dispose(); }); });
