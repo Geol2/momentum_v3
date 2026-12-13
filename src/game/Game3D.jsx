@@ -307,14 +307,14 @@ function TouchControls({ bus, onAttack }) {
     <>
       <Joystick bus={bus} />
       <div style={{
-        position: 'fixed', right: 22, bottom: 34, zIndex: 1002,
+        position: 'fixed', right: 20, bottom: 'calc(28px + env(safe-area-inset-bottom))', zIndex: 1002,
         display: 'flex', alignItems: 'flex-end', gap: 12, touchAction: 'none',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
-          <TouchBtn label="질주" size={54} onDown={() => { bus.touchSprint = true }} onUp={() => { bus.touchSprint = false }} />
-          <TouchBtn label="구르기" size={62} onDown={dodge} />
+          <TouchBtn label="질주" icon={BtnIco.sprint} size={54} onDown={() => { bus.touchSprint = true }} onUp={() => { bus.touchSprint = false }} />
+          <TouchBtn label="구르기" icon={BtnIco.roll} size={60} onDown={dodge} />
         </div>
-        <TouchBtn label="공격" size={86} primary onDown={onAttack} />
+        <TouchBtn label="공격" icon={BtnIco.atk} size={84} primary onDown={onAttack} />
       </div>
     </>
   )
@@ -345,40 +345,56 @@ function Joystick({ bus }) {
       ref={baseRef}
       onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
       style={{
-        position: 'fixed', left: 26, bottom: 32, width: 128, height: 128, borderRadius: '50%',
-        background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.16)',
+        position: 'fixed', left: 22, bottom: 'calc(26px + env(safe-area-inset-bottom))', width: 124, height: 124, borderRadius: '50%',
+        background: 'radial-gradient(circle,rgba(14,18,40,0.18) 0%,rgba(14,18,40,0.42) 100%)', border: '1px solid rgba(190,205,255,0.2)',
         touchAction: 'none', zIndex: 1002, backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
       }}
     >
       <div style={{
         position: 'absolute', left: '50%', top: '50%', width: 54, height: 54, marginLeft: -27, marginTop: -27,
         transform: `translate(${knob.x}px, ${knob.y}px)`, borderRadius: '50%',
-        background: 'rgba(170,195,255,0.5)', border: '1px solid rgba(255,255,255,0.45)',
-        boxShadow: '0 3px 10px rgba(0,0,0,0.4)',
+        background: 'radial-gradient(circle at 35% 30%,rgba(220,230,255,0.75),rgba(140,160,230,0.55))', border: '1px solid rgba(255,255,255,0.5)',
+        boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
       }} />
     </div>
   )
 }
 
-function TouchBtn({ label, size = 62, primary, onDown, onUp }) {
+// 터치 버튼 아이콘(글자만 있던 동그라미 대신 아이콘 + 작은 이름)
+const BtnIco = {
+  atk: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M5 19 16.5 7.5M14 5l5 5M4 16.5 7.5 20M17 4l3 3"/></svg>,
+  roll: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M17.5 3.5v3.8h-3.8"/></svg>,
+  sprint: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 6 6-6 6M12 6l6 6-6 6"/></svg>,
+}
+
+function TouchBtn({ label, icon, size = 62, primary, onDown, onUp }) {
   const [held, setHeld] = useState(false)
   return (
     <button
+      aria-label={label}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setHeld(true); onDown?.() }}
       onPointerUp={(e) => { e.stopPropagation(); setHeld(false); onUp?.() }}
       onPointerLeave={() => { if (held) { setHeld(false); onUp?.() } }}
       onContextMenu={(e) => e.preventDefault()}
       style={{
         width: size, height: size, borderRadius: '50%', touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none',
-        border: '1px solid rgba(255,255,255,0.3)', padding: 0, cursor: 'pointer',
-        background: held ? 'rgba(150,180,255,0.55)' : (primary ? 'rgba(120,150,255,0.34)' : 'rgba(255,255,255,0.12)'),
-        color: 'rgba(255,255,255,0.94)', fontSize: size > 74 ? 15 : 12.5, fontWeight: 500,
-        fontFamily: "'Noto Sans KR', sans-serif", display: 'flex', alignItems: 'center', justifyContent: 'center',
-        backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)',
+        padding: 0, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
+        border: primary ? '1px solid rgba(200,190,255,0.55)' : '1px solid rgba(190,205,255,0.24)',
+        background: held
+          ? 'rgba(150,170,255,0.5)'
+          : primary ? 'radial-gradient(circle at 50% 35%,rgba(120,110,230,0.55),rgba(40,40,110,0.55))' : 'rgba(14,18,40,0.45)',
+        boxShadow: primary ? '0 0 22px rgba(140,120,255,0.3), inset 0 1px 0 rgba(255,255,255,0.15)' : 'inset 0 1px 0 rgba(255,255,255,0.08)',
+        transform: held ? 'scale(0.94)' : 'none', transition: 'transform .08s, background .12s',
+        color: '#eef2ff', fontFamily: "'Noto Sans KR', sans-serif",
+        backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
       }}
-    >{label}</button>
+    >
+      <span style={{ width: size > 74 ? 30 : 20, height: size > 74 ? 30 : 20, display: 'block' }}>{icon}</span>
+      <span style={{ fontSize: size > 74 ? 11 : 9.5, opacity: 0.75, letterSpacing: '0.04em' }}>{label}</span>
+    </button>
   )
 }
+
 
 // Polls the bus each frame and re-renders only when a displayed value changes —
 // this is the ONLY React state that updates during gameplay, and it touches
@@ -2121,110 +2137,119 @@ function buildWands() {
   return out
 }
 
-// 아이템 한 칸. level이 0이면 "아직 없음" 상태로 흐릿하게 자리만 지킵니다.
-// key에 level을 물려두면 레벨이 오를 때마다 팝 애니메이션이 다시 재생돼요.
-function ItemSlot({ icon, name, level = 0, detail }) {
-  const owned = level > 0
+// ── HUD 디자인 ────────────────────────────────────────────────────────────────
+// 달빛 톤의 얇은 선·유리 질감으로 통일. 이모지·알약 배지 대신 작은 선 아이콘과 숫자만.
+// 모바일(좁은 화면)에서도 왼쪽 위 패널이 화면의 절반을 넘지 않게.
+const HUD_CSS = `
+.mh{position:absolute;inset:0;pointer-events:none;font-family:'Noto Sans KR',sans-serif;color:#e8eeff;font-variant-numeric:tabular-nums}
+.mh-panel{position:absolute;top:calc(14px + env(safe-area-inset-top));left:14px;width:min(232px,54vw);display:flex;flex-direction:column;gap:8px;
+  padding:10px 12px 11px;border-radius:14px;background:linear-gradient(180deg,rgba(14,18,40,.62),rgba(14,18,40,.38));
+  border:1px solid rgba(190,205,255,.14);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.mh-head{display:flex;align-items:center;gap:10px}
+.mh-ring{position:relative;width:40px;height:40px;flex-shrink:0;border-radius:50%}
+.mh-ring svg{position:absolute;inset:0;transform:rotate(-90deg)}
+.mh-ring b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:15px;font-weight:700;line-height:1}
+.mh-ring b small{font-size:7.5px;font-weight:500;letter-spacing:.12em;color:rgba(200,212,255,.6);margin-bottom:1px}
+.mh-title{min-width:0;flex:1}
+.mh-name{font-size:10px;letter-spacing:.28em;color:rgba(190,205,255,.55)}
+.mh-stage{font-size:13px;font-weight:600;margin-top:2px;white-space:nowrap}
+.mh-stage span{color:rgba(205,215,255,.55);font-weight:400;font-size:11px;margin-left:6px}
+.mh-bar{position:relative;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.mh-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;transition:width .25s}
+.mh-row{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:rgba(210,220,255,.6);margin-bottom:3px}
+.mh-row b{color:#f3f6ff;font-weight:600;font-size:11px}
+.mh-stats{display:flex;gap:12px;font-size:11px;color:rgba(210,220,255,.62)}
+.mh-stats span{display:flex;align-items:center;gap:4px}
+.mh-stats b{color:#f3f6ff;font-weight:600}
+.mh-stats svg{width:12px;height:12px;opacity:.75}
+.mh-item{display:flex;align-items:center;gap:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,.07);animation:mhPop .35s cubic-bezier(.16,1,.3,1)}
+.mh-item .ic{position:relative;width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  background:rgba(120,170,255,.14);border:1px solid rgba(150,190,255,.4)}
+.mh-item .ic svg{width:16px;height:16px}
+.mh-item .ic em{position:absolute;right:-5px;bottom:-5px;min-width:15px;height:15px;border-radius:8px;background:#6a7fe0;font-style:normal;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 3px}
+.mh-item .tx{font-size:11px;line-height:1.35}.mh-item .tx small{display:block;font-size:10px;color:rgba(210,220,255,.5)}
+.mh-top{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;pointer-events:auto}
+.mh-ib{width:38px;height:38px;border-radius:12px;border:1px solid rgba(190,205,255,.18);background:rgba(14,18,40,.55);color:#dfe7ff;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:0}
+.mh-ib.on{background:rgba(90,110,200,.55)}
+.mh-ib svg{width:17px;height:17px}
+.mh-help{position:absolute;top:calc(60px + env(safe-area-inset-top));right:14px;width:min(230px,70vw);padding:12px 14px;border-radius:14px;
+  background:rgba(12,16,36,.82);border:1px solid rgba(190,205,255,.14);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  box-shadow:0 12px 30px rgba(0,0,0,.4);animation:mhIn .22s ease both;pointer-events:none}
+.mh-help h4{margin:0 0 8px;font-size:10px;font-weight:500;letter-spacing:.24em;color:rgba(190,205,255,.6)}
+.mh-help dl{display:grid;grid-template-columns:44px 1fr;row-gap:6px;column-gap:10px;margin:0;font-size:11.5px}
+.mh-help dt{color:rgba(210,220,255,.5)}.mh-help dd{margin:0;color:#e8eeff}
+.mh-boss{position:absolute;bottom:calc(150px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(380px,calc(100vw - 40px));animation:mhBoss .4s cubic-bezier(.16,1,.3,1) both}
+.mh-boss .mh-row{color:#ffc4d3;font-size:10.5px;letter-spacing:.2em;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+.mh-boss .mh-bar{height:8px;background:rgba(30,6,16,.7);box-shadow:0 0 0 1px rgba(255,120,160,.35)}
+.mh-toast{position:absolute;top:22%;left:50%;transform:translateX(-50%);font-size:17px;font-weight:600;letter-spacing:.04em;color:#fff1c7;
+  padding:7px 16px;border-radius:999px;background:rgba(14,18,40,.5);border:1px solid rgba(255,230,170,.22);backdrop-filter:blur(6px);
+  white-space:nowrap;animation:mhToast .3s ease}
+@keyframes mhIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes mhPop{0%{opacity:0;transform:scale(.92)}100%{opacity:1;transform:none}}
+@keyframes mhBoss{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes mhToast{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+`
+
+// 작은 선 아이콘(이모지 대신)
+const Ico = {
+  atk: <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M3 13 11.5 4.5M9.5 3.5l3 3M2.5 11l2.5 2.5"/></svg>,
+  shard: <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M8 1.8 12.5 6 8 14.2 3.5 6z"/></svg>,
+  kill: <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg>,
+  wand: <svg viewBox="0 0 16 16" fill="none" stroke="#bcd5ff" strokeWidth="1.4" strokeLinecap="round"><path d="M3 13 10 6"/><path d="M11.5 1.8v2.4M10.3 3h2.4M13.6 5.4v1.6M12.8 6.2h1.6"/></svg>,
+  help: <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M6 6a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2v.5"/><circle cx="8" cy="12.2" r=".6" fill="currentColor"/></svg>,
+  close: <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>,
+}
+
+// 레벨 고리: 가운데 레벨 숫자, 둘레가 경험치
+function LevelRing({ level, pct }) {
+  const r = 17, c = 2 * Math.PI * r
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-      <div
-        key={level}
-        style={{
-          position: 'relative', width: 38, height: 38, borderRadius: 10, flexShrink: 0,
-          display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 19,
-          background: owned ? 'rgba(90,168,255,0.18)' : 'rgba(255,255,255,0.04)',
-          border: owned ? '1px solid rgba(130,195,255,0.55)' : '1px dashed rgba(255,255,255,0.16)',
-          boxShadow: owned ? '0 0 14px rgba(90,168,255,0.28)' : 'none',
-          filter: owned ? 'none' : 'grayscale(1)',
-          opacity: owned ? 1 : 0.35,
-          animation: owned ? 'itemPop 0.35s cubic-bezier(0.16,1,0.3,1)' : 'none',
-        }}
-      >
-        {icon}
-        {owned && (
-          <div style={{
-            position: 'absolute', right: -5, bottom: -5, padding: '1px 5px', borderRadius: 7,
-            background: 'linear-gradient(135deg,#4d6bd0,#8258d6)', fontSize: 9.5, fontWeight: 700,
-            boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
-          }}>
-            {level}
-          </div>
-        )}
-      </div>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 12, color: owned ? 'rgba(230,240,255,0.95)' : 'rgba(255,255,255,0.4)' }}>
-          {name}{owned && <b style={{ marginLeft: 5, color: '#9fd0ff' }}>Lv.{level}</b>}
-        </div>
-        <div style={{ fontSize: 10.5, color: 'rgba(225,233,255,0.45)', marginTop: 2 }}>{detail}</div>
-      </div>
+    <div className="mh-ring" title={`경험치 ${Math.round(pct)}%`}>
+      <svg viewBox="0 0 40 40">
+        <circle cx="20" cy="20" r={r} fill="rgba(10,14,32,.6)" stroke="rgba(255,255,255,.1)" strokeWidth="3" />
+        <circle cx="20" cy="20" r={r} fill="none" stroke="url(#mhxp)" strokeWidth="3" strokeLinecap="round"
+          strokeDasharray={`${(c * pct) / 100} ${c}`} style={{ transition: 'stroke-dasharray .25s' }} />
+        <defs><linearGradient id="mhxp" x1="0" x2="1"><stop offset="0" stopColor="#8fd3ff" /><stop offset="1" stopColor="#b79bff" /></linearGradient></defs>
+      </svg>
+      <b><small>LV</small>{level}</b>
     </div>
   )
 }
 
 // ── 조작 안내 ─────────────────────────────────────────────────────────────────
-// 예전에는 화면 위쪽 한가운데에 두 줄이 항상 떠 있어서, 캐릭터 패널과 겹치고
-// 다 외운 뒤에도 계속 시야를 가렸습니다. 처음 몇 초만 펼쳐뒀다가 접고, 필요하면
-// ? 버튼으로 다시 열도록 바꿨습니다.
-const CONTROLS = [
-  ['이동', 'WASD · 왼쪽 스틱'],
-  ['시점', '화면 드래그'],
-  ['공격', '좌클릭 · 공격 버튼'],
-  ['콤보', '좌클릭 3연타 (마지막 강타)'],
-  ['구르기', 'Space · 구르기 버튼'],
-  ['질주', 'Shift · 질주 버튼'],
-  ['시야', '마우스 휠로 확대·축소'],
-  ['나가기', 'ESC · ✕ 버튼'],
+// 처음 몇 초만 펼쳐뒀다가 접고, ? 버튼으로 다시 열어요. 폰이면 터치 조작으로 안내.
+const CONTROLS_KEYS = [
+  ['이동', 'WASD'], ['시점', '화면 드래그'], ['공격', '좌클릭 (3연타 강타)'],
+  ['구르기', 'Space'], ['질주', 'Shift'], ['시야', '마우스 휠'], ['나가기', 'ESC'],
 ]
+const CONTROLS_TOUCH = [
+  ['이동', '왼쪽 스틱'], ['시점', '빈 화면 드래그'], ['공격', '공격 버튼 (3연타 강타)'],
+  ['구르기', '구르기 버튼'], ['질주', '질주 버튼 누르고 있기'],
+]
+const HINT_AUTOHIDE_MS = 5000
+const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
 
-const HINT_AUTOHIDE_MS = 7000
-
-function ControlsHint() {
+function TopButtons({ onExit }) {
   const [open, setOpen] = useState(true)
-
-  // 시작하고 잠깐만 보여줍니다. 사용자가 직접 연 경우(open을 토글)에는 다시 7초 뒤 닫힘.
   useEffect(() => {
     if (!open) return
     const t = setTimeout(() => setOpen(false), HINT_AUTOHIDE_MS)
     return () => clearTimeout(t)
   }, [open])
-
+  const list = isTouch() ? CONTROLS_TOUCH : CONTROLS_KEYS
   return (
     <>
-      {/* ✕ 나가기 버튼(right:20) 왼쪽에 나란히 */}
-      <button
-        onClick={() => setOpen((v) => !v)}
-        aria-label="조작 안내"
-        style={{
-          position: 'absolute', top: 18, right: 106, pointerEvents: 'auto', cursor: 'pointer',
-          width: 34, height: 34, borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)',
-          background: open ? 'rgba(60,84,150,0.8)' : 'rgba(20,26,48,0.7)', color: '#dce6ff',
-          fontSize: 14, fontFamily: 'inherit', backdropFilter: 'blur(6px)',
-        }}
-      >?</button>
-
+      <div className="mh-top">
+        <button className={`mh-ib${open ? ' on' : ''}`} onClick={() => setOpen((v) => !v)} aria-label="조작 안내">{Ico.help}</button>
+        <button className="mh-ib" onClick={onExit} aria-label="나가기">{Ico.close}</button>
+      </div>
       {open && (
-        <div style={{
-          position: 'absolute', top: 60, right: 20, width: 236, pointerEvents: 'none',
-          padding: '13px 15px', borderRadius: 13, background: 'rgba(10,14,32,0.8)',
-          border: '1px solid rgba(255,255,255,0.13)', backdropFilter: 'blur(10px)',
-          boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
-          animation: 'hintIn 0.25s ease both',
-        }}>
-          <div style={{
-            fontSize: 10.5, letterSpacing: '0.16em', color: 'rgba(170,192,255,0.7)',
-            marginBottom: 9, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.09)',
-          }}>조작</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '46px 1fr', rowGap: 6, columnGap: 10, fontSize: 11.5 }}>
-            {CONTROLS.map(([action, keys]) => (
-              <Fragment key={action}>
-                <div style={{ color: 'rgba(255,255,255,0.5)' }}>{action}</div>
-                <div style={{ color: 'rgba(225,233,255,0.9)' }}>{keys}</div>
-              </Fragment>
-            ))}
-          </div>
+        <div className="mh-help">
+          <h4>조작</h4>
+          <dl>{list.map(([a, k]) => <Fragment key={a}><dt>{a}</dt><dd>{k}</dd></Fragment>)}</dl>
         </div>
       )}
-      <style>{'@keyframes hintIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}'}</style>
     </>
   )
 }
@@ -2236,140 +2261,50 @@ function Hud({ hp, maxHp, score, kills, toast, level, xp, xpNext, atk, wandLevel
   const xpPct = Math.max(0, Math.min(100, (xp / xpNext) * 100))
   const bossFight = bossMaxHp > 0
   const bossPct = bossFight ? Math.max(0, Math.min(100, (bossHp / bossMaxHp) * 100)) : 0
+  const boss = isBossStage(stage)
+  const stagePct = boss ? (bossFight ? 100 - bossPct : 0) : Math.min(100, (stageKills / Math.max(1, stageGoal)) * 100)
+  const low = hpPct <= 30
   return (
-    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', fontFamily: "'Noto Sans KR', sans-serif", color: '#eaf0ff' }}>
-      {/* top-left character panel */}
-      <div style={{ position: 'absolute', top: 20, left: 22, display: 'flex', flexDirection: 'column', gap: 7, width: 250 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ fontSize: 13, letterSpacing: '0.15em', color: 'rgba(180,200,255,0.7)' }}>달빛 원정</div>
-          {/* level badge */}
-          <div style={{
-            display: 'flex', alignItems: 'baseline', gap: 3, padding: '2px 10px', borderRadius: 20,
-            background: 'linear-gradient(135deg,#4d6bd0,#8258d6)', boxShadow: '0 2px 10px rgba(90,110,220,0.45)',
-            fontSize: 11, fontWeight: 700, letterSpacing: '0.03em',
-          }}>
-            <span style={{ opacity: 0.8 }}>Lv.</span><span style={{ fontSize: 15 }}>{level}</span>
-          </div>
-          {/* 스테이지 배지 — 적은 끝없이 나오고, 이 숫자가 오를수록 강해집니다 */}
-          <div style={{
-            display: 'flex', alignItems: 'baseline', gap: 3, padding: '2px 10px', borderRadius: 20,
-            background: 'linear-gradient(135deg,#b0522e,#d68a3a)', boxShadow: '0 2px 10px rgba(210,130,60,0.4)',
-            fontSize: 11, fontWeight: 700, letterSpacing: '0.03em',
-          }}>
-            <span style={{ opacity: 0.85 }}>STAGE</span><span style={{ fontSize: 15 }}>{stage}</span>
+    <div className="mh">
+      <style>{HUD_CSS}</style>
+      <div className="mh-panel">
+        <div className="mh-head">
+          <LevelRing level={level} pct={xpPct} />
+          <div className="mh-title">
+            <div className="mh-name">달빛 원정</div>
+            <div className="mh-stage">스테이지 {stage}<span>{boss ? '보스전' : `남은 적 ${Math.max(0, stageGoal - stageKills)}`}</span></div>
           </div>
         </div>
-
-        {/* 다음 스테이지까지의 진행도 */}
-        <div style={{ position: 'relative', width: 250, height: 6, borderRadius: 4, background: 'rgba(255,255,255,0.08)', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.12)' }}>
-          {/* 보스 스테이지에서는 처치 수 대신 보스를 얼마나 깎았는지를 보여줍니다. */}
-          <div style={{
-            width: `${isBossStage(stage)
-              ? (bossFight ? 100 - bossPct : 0)
-              : Math.min(100, (stageKills / Math.max(1, stageGoal)) * 100)}%`,
-            height: '100%',
-            background: isBossStage(stage)
-              ? 'linear-gradient(90deg,#ff3d6e,#ffa1bd)'
-              : 'linear-gradient(90deg,#ffab5e,#ffd89b)',
-            transition: 'width 0.25s',
-          }} />
+        <div>
+          <div className="mh-row"><span>체력</span><b style={{ color: low ? '#ff9aae' : undefined }}>{Math.ceil(hp)}<span style={{ color: 'rgba(210,220,255,.45)', fontWeight: 400 }}> / {maxHp}</span></b></div>
+          <div className="mh-bar"><i style={{ width: `${hpPct}%`, background: low ? 'linear-gradient(90deg,#ff4d6d,#ff8aa0)' : 'linear-gradient(90deg,#ff7a93,#ffb3c2)' }} /></div>
         </div>
-        <div style={{ fontSize: 11.5, color: 'rgba(225,233,255,0.62)', marginTop: -3 }}>
-          {isBossStage(stage)
-            ? '👑 보스를 쓰러뜨려야 다음 스테이지로 갑니다'
-            : `다음 스테이지까지 ${Math.max(0, stageGoal - stageKills)}마리`}
+        <div className="mh-bar" style={{ height: 3 }} title="다음 스테이지까지">
+          <i style={{ width: `${stagePct}%`, background: boss ? 'linear-gradient(90deg,#ff3d6e,#ffa1bd)' : 'linear-gradient(90deg,#ffc27a,#ffe2a8)' }} />
         </div>
-        {/* HP bar with numbers */}
-        <div style={{ position: 'relative', width: 250, height: 17, borderRadius: 8, background: 'rgba(255,255,255,0.1)', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.15)' }}>
-          <div style={{ width: `${hpPct}%`, height: '100%', background: 'linear-gradient(90deg,#ff5a7a,#ff9db1)', transition: 'width 0.25s' }} />
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10.5, fontWeight: 700, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.6)' }}>
-            {Math.ceil(hp)} / {maxHp}
+        <div className="mh-stats">
+          <span>{Ico.atk}<b>{atk}</b></span>
+          <span>{Ico.shard}<b>{score}</b></span>
+          <span>{Ico.kill}<b>{kills}</b></span>
+        </div>
+        {/* 아이템은 얻었을 때만 — 빈 칸·설명이 늘 떠 있으면 어수선해서 */}
+        {wandLevel > 0 && (
+          <div className="mh-item" key={wandLevel}>
+            <div className="ic">{Ico.wand}<em>{wandLevel}</em></div>
+            <div className="tx">매직완드<small>미사일 {Math.min(wandLevel, 5)}발 · {wandInterval(wandLevel).toFixed(1)}초마다</small></div>
           </div>
-        </div>
-        {/* XP bar */}
-        <div style={{ position: 'relative', width: 250, height: 8, borderRadius: 5, background: 'rgba(255,255,255,0.08)', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.12)' }}>
-          <div style={{ width: `${xpPct}%`, height: '100%', background: 'linear-gradient(90deg,#7fd0ff,#b98fff)', transition: 'width 0.25s' }} />
-        </div>
-        {/* stats */}
-        <div style={{ display: 'flex', gap: 14, fontSize: 13, marginTop: 1, color: 'rgba(225,233,255,0.9)' }}>
-          <span>⚔ 공격력 <b>{atk}</b></span>
-          <span>✧ EXP <b>{xp}/{xpNext}</b></span>
-        </div>
-        <div style={{ display: 'flex', gap: 16, fontSize: 13, color: 'rgba(225,233,255,0.9)' }}>
-          <span>✦ 파편 <b>{score}</b></span>
-          <span>☠ 처치 <b>{kills}</b></span>
-        </div>
-        {/* 획득한 아이템 (뱀서-style 자동 스킬).
-            없을 때도 빈 슬롯으로 자리를 지킵니다 — 그래야 뭘 먹었을 때 어디가
-            달라졌는지 바로 눈에 들어와요. */}
-        <div style={{ marginTop: 5 }}>
-          <div style={{ fontSize: 10, letterSpacing: '0.16em', color: 'rgba(180,200,255,0.5)', marginBottom: 5 }}>아이템</div>
-          <ItemSlot
-            icon="🪄"
-            name="매직완드"
-            level={wandLevel}
-            detail={wandLevel > 0
-              ? `미사일 ${Math.min(wandLevel, 5)}발 · ${wandInterval(wandLevel).toFixed(1)}초마다`
-              : '주워서 자동 공격 얻기'}
-          />
-        </div>
+        )}
       </div>
 
-      {/* 보스 체력 바 — 보스전 동안만. 조이스틱·액션 버튼 위쪽 빈 자리라
-          모바일에서도 무엇과도 겹치지 않습니다. */}
       {bossFight && (
-        <div style={{
-          position: 'absolute', bottom: 132, left: '50%', transform: 'translateX(-50%)',
-          width: 'min(420px, calc(100vw - 40px))', textAlign: 'center',
-          animation: 'bossIn 0.4s cubic-bezier(0.16,1,0.3,1) both',
-        }}>
-          <div style={{
-            fontSize: 12, letterSpacing: '0.18em', color: '#ffc2d4', marginBottom: 6,
-            textShadow: '0 2px 8px rgba(0,0,0,0.85)',
-          }}>
-            👑 스테이지 {stage} 보스
-          </div>
-          <div style={{
-            position: 'relative', height: 15, borderRadius: 8, overflow: 'hidden',
-            background: 'rgba(20,4,12,0.78)', border: '1px solid rgba(255,110,150,0.5)',
-            boxShadow: '0 4px 20px rgba(255,60,110,0.28)',
-          }}>
-            <div style={{ width: `${bossPct}%`, height: '100%', background: 'linear-gradient(90deg,#ff2f62,#ff8fb0)', transition: 'width 0.2s' }} />
-            <div style={{
-              position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 9.5, fontWeight: 700, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.7)',
-            }}>
-              {Math.ceil(bossHp)} / {bossMaxHp}
-            </div>
-          </div>
+        <div className="mh-boss">
+          <div className="mh-row"><span>BOSS · 스테이지 {stage}</span><b>{Math.ceil(bossHp)} / {bossMaxHp}</b></div>
+          <div className="mh-bar"><i style={{ width: `${bossPct}%`, background: 'linear-gradient(90deg,#ff2f62,#ff8fb0)' }} /></div>
         </div>
       )}
 
-      <ControlsHint />
-
-      {/* toast */}
-      {toast && (
-        <div style={{
-          position: 'absolute', top: '20%', left: '50%', transform: 'translateX(-50%)',
-          fontSize: 22, fontWeight: 600, color: '#ffe9a8', textShadow: '0 2px 14px rgba(0,0,0,0.7)',
-          animation: 'popToast 0.3s ease',
-        }}>{toast}</div>
-      )}
-
-      {/* exit button */}
-      <button
-        onClick={onExit}
-        style={{
-          position: 'absolute', top: 18, right: 20, pointerEvents: 'auto', cursor: 'pointer',
-          padding: '8px 16px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)',
-          background: 'rgba(20,26,48,0.7)', color: '#dce6ff', fontSize: 13, fontFamily: 'inherit',
-          backdropFilter: 'blur(6px)',
-        }}
-      >✕ 나가기</button>
-
-      <style>{'@keyframes popToast{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}'
-        + '@keyframes bossIn{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}'
-        + '@keyframes itemPop{0%{transform:scale(0.7)}55%{transform:scale(1.18)}100%{transform:scale(1)}}'}</style>
+      <TopButtons onExit={onExit} />
+      {toast && <div className="mh-toast">{toast}</div>}
     </div>
   )
 }
@@ -2378,20 +2313,21 @@ function DeathScreen({ score, kills, level, stage = 1, onRespawn, onExit }) {
   return (
     <div style={{
       position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center', gap: 22, background: 'rgba(5,6,15,0.72)',
-      backdropFilter: 'blur(3px)', fontFamily: "'Noto Sans KR', sans-serif", color: '#eaf0ff',
+      alignItems: 'center', justifyContent: 'center', gap: 18, background: 'rgba(5,6,15,0.7)',
+      backdropFilter: 'blur(4px)', fontFamily: "'Noto Sans KR', sans-serif", color: '#eaf0ff',
     }}>
-      <div style={{ fontSize: 34, fontWeight: 700, letterSpacing: '0.1em', color: '#ff8fa6' }}>쓰러졌다…</div>
-      <div style={{ fontSize: 15, color: 'rgba(220,230,255,0.75)' }}>스테이지 {stage} · Lv.{level} · 파편 {score} · 처치 {kills}</div>
-      <div style={{ display: 'flex', gap: 14 }}>
-        <button onClick={onRespawn} style={btn('#3d5aa8')}>다시 도전</button>
-        <button onClick={onExit} style={btn('rgba(40,48,80,0.8)')}>돌아가기</button>
+      <div style={{ fontSize: 11, letterSpacing: '0.32em', color: 'rgba(190,205,255,0.55)' }}>달빛 원정</div>
+      <div style={{ fontSize: 28, fontWeight: 600, letterSpacing: '0.06em', color: '#ffb3c2' }}>쓰러졌어요</div>
+      <div style={{ fontSize: 13, color: 'rgba(220,230,255,0.7)', fontVariantNumeric: 'tabular-nums' }}>스테이지 {stage} · Lv {level} · 파편 {score} · 처치 {kills}</div>
+      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+        <button onClick={onRespawn} style={btn('linear-gradient(135deg,#4a63c8,#7b5fd6)')}>다시 도전</button>
+        <button onClick={onExit} style={btn('rgba(30,36,64,0.8)')}>돌아가기</button>
       </div>
     </div>
   )
 }
 
 const btn = (bg) => ({
-  padding: '11px 26px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.18)',
-  background: bg, color: '#fff', fontSize: 15, fontFamily: 'inherit', cursor: 'pointer',
+  padding: '11px 24px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.16)',
+  background: bg, color: '#fff', fontSize: 14, fontFamily: 'inherit', cursor: 'pointer',
 })
