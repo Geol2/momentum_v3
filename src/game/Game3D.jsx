@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Stars, Sparkles } from '@react-three/drei'
 import * as THREE from 'three'
 import { Occluders, updateOcclusionMask } from './occlusionMask'
+import { Weapons, WEAPONS, WeaponIcon, weaponLv, rollChoices, applyChoice, MAX_WEAPON_LV } from './weapons'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 달빛 원정 — a hidden WoW-style third-person 3D RPG easter egg.
@@ -33,7 +34,6 @@ const ROLL_SPEED = 17     // roll burst speed
 const ROLL_COOL = 0.7     // cooldown after a roll
 const ROLL_IFRAME = 0.12  // i-frames end this many seconds before finishing
 // enemy combat
-const ENEMY_AGGRO = 15
 const ENEMY_REACH = 2.0     // gets this close, then telegraphs an attack
 const ENEMY_WINDUP = 0.6    // telegraph duration (time to dodge)
 const ENEMY_STRIKE = 0.22   // strike/lunge duration
@@ -69,7 +69,10 @@ export default function Game3D({ onExit }) {
     move: { x: 0, z: 0 }, // analog touch stick: x = strafe (right+), z = forward(+)
     touchSprint: false,   // touch 질주 button held
     enemies: [],          // live enemy state refs — auto-targeting skills scan this
-    wandLevel: 0,         // 뱀서-style: stacks of 매직완드 collected → auto-fires magic missiles
+    wandLevel: 0,         // 매직완드 레벨(레벨업 때 골라서 얻음) → 유도 미사일
+    weapons: {},          // 망치·도끼·회전검·번개 레벨 (weapons.jsx)
+    pendingLv: 0,         // 아직 무기를 고르지 않은 레벨업 수 — 0보다 크면 게임을 멈추고 카드 3장을 보여줌
+    paused: false,
     strafe: false,    // right-mouse held → body locks to camera-forward and strafes
     attackAt: 0,       // timestamp of last swing, consumed by enemies
     attackSeq: 0,      // increments each swing
@@ -110,23 +113,24 @@ export default function Game3D({ onExit }) {
       while (bus.xp >= bus.xpNext) {
         bus.xp -= bus.xpNext
         bus.level += 1
-        bus.xpNext = 80 + (bus.level - 1) * 60 // rising curve
-        bus.maxHp += 20
-        bus.atk += 6
-        bus.hp = bus.maxHp // full heal on level up
-        bus.toast = `레벨 업!  Lv.${bus.level}`
-        bus.toastAt = performance.now()
+        bus.xpNext = 80 + (bus.level - 1) * 70 // rising curve
+        bus.maxHp += 10
+        bus.atk += 3
+        bus.hp = Math.min(bus.maxHp, bus.hp + bus.maxHp * 0.2) // 예전엔 완전 회복 — 이제 20%만(더 어렵게)
+        bus.pendingLv += 1 // 무기 고르기 카드
+        bus.paused = true
       }
     }
     return {
     addScore: (n) => { bus.score += n },
     heal: (n) => { bus.hp = Math.min(bus.maxHp, bus.hp + n) },
     gainXp,
-    pickWand: () => {
-      bus.wandLevel += 1
-      bus.toast = `🪄 매직완드 획득!  Lv.${bus.wandLevel}`
+    choose: (c) => {
+      applyChoice(bus, c)
+      bus.pendingLv = Math.max(0, bus.pendingLv - 1)
+      bus.paused = bus.pendingLv > 0
+      bus.toast = c.type === 'weapon' ? (c.lv ? `${WEAPONS[c.key].name} Lv.${c.lv + 1}` : `${WEAPONS[c.key].name} 획득`) : c.name
       bus.toastAt = performance.now()
-      gainXp(10)
     },
     onKill: () => {
       bus.kills += 1
@@ -137,7 +141,7 @@ export default function Game3D({ onExit }) {
       // 단, 보스 스테이지는 잡몹을 아무리 잡아도 넘어가지 않습니다 — 보스 전용.
       const cleared = !isBossStage(bus.stage) && bus.stageKills >= bus.stageGoal
       if (cleared) advanceStage()
-      bus.toast = cleared ? `⚔ 스테이지 ${bus.stage}` : `처치! +${stageScoreFor(bus.stage)}`
+      bus.toast = cleared ? `스테이지 ${bus.stage}` : ''
       bus.toastAt = performance.now()
       gainXp(stageXpFor(bus.stage)) // XP per kill — may override the toast with a level-up
     },
@@ -149,7 +153,7 @@ export default function Game3D({ onExit }) {
       gainXp(bossXpFor(beaten))
       // gainXp가 레벨 업 토스트를 띄웠을 수 있으니 마지막에 덮어씁니다 —
       // 보스전에서는 격파 알림이 레벨 업보다 중요해요 (레벨은 배지로도 보입니다).
-      bus.toast = `👑 보스 격파!  스테이지 ${bus.stage}`
+      bus.toast = `보스 격파 · 스테이지 ${bus.stage}`
       bus.toastAt = performance.now()
     },
     damage: (n, dirX = 0, dirZ = 0) => {
@@ -198,6 +202,7 @@ export default function Game3D({ onExit }) {
   useEffect(() => {
     const down = (e) => {
       if (e.code === 'Escape') { onExit(); return }
+      if (bus.pendingLv > 0 && /^Digit[123]$/.test(e.code)) { bus.pickKey = Number(e.code.slice(5)); return } // 레벨업 카드 1~3
       bus.keys[e.code] = true
       if (e.code === 'Space') {
         e.preventDefault()
@@ -233,7 +238,7 @@ export default function Game3D({ onExit }) {
     bus.camera.dist = THREE.MathUtils.clamp(bus.camera.dist + Math.sign(e.deltaY) * 1.4, 7, 34)
   }
   const onClickAttack = () => {
-    if (bus.dead || bus.finisherPending) return // ignore clicks while a smash is already charging
+    if (bus.dead || bus.finisherPending || bus.paused) return // ignore clicks while a smash is already charging
     const now = performance.now()
     if (now < bus.stunUntil || now < bus.recoverUntil) return // locked in hit-stun / finisher recovery
     if (now - bus.attackAt < COMBO_GAP) return // ignore machine-gun clicks so hits stay distinct
@@ -265,7 +270,7 @@ export default function Game3D({ onExit }) {
     }
   }
 
-  const respawn = () => { bus.hp = bus.maxHp; bus.dead = false; bus.playerPos.set(0, 0, 0) }
+  const respawn = () => { bus.hp = bus.maxHp; bus.dead = false; bus.paused = bus.pendingLv > 0; bus.playerPos.set(0, 0, 0) }
 
   return (
     <div
@@ -288,7 +293,7 @@ export default function Game3D({ onExit }) {
 
       {/* HUD is a sibling of the Canvas and owns its own state, so its updates
           never re-render the 3D scene. */}
-      <GameHud bus={bus} onExit={onExit} onRespawn={respawn} />
+      <GameHud bus={bus} onExit={onExit} onRespawn={respawn} onPick={(c) => api.choose(c)} />
 
       {/* On-screen controls — one unified overlay for touch AND mouse (pointer events).
           Keyboard/mouse-drag still work alongside on desktop. */}
@@ -399,8 +404,8 @@ function TouchBtn({ label, icon, size = 62, primary, onDown, onUp }) {
 // Polls the bus each frame and re-renders only when a displayed value changes —
 // this is the ONLY React state that updates during gameplay, and it touches
 // nothing inside the <Canvas>.
-function GameHud({ bus, onExit, onRespawn }) {
-  const [ui, setUi] = useState({ hp: 100, maxHp: 100, score: 0, kills: 0, dead: false, toast: '', level: 1, xp: 0, xpNext: 80, atk: 30, wandLevel: 0, stage: 1, stageKills: 0, stageGoal: 8, bossHp: 0, bossMaxHp: 0 })
+function GameHud({ bus, onExit, onRespawn, onPick }) {
+  const [ui, setUi] = useState({ hp: 100, maxHp: 100, score: 0, kills: 0, dead: false, toast: '', level: 1, xp: 0, xpNext: 80, atk: 30, wandLevel: 0, stage: 1, stageKills: 0, stageGoal: 8, bossHp: 0, bossMaxHp: 0, pendingLv: 0, wsig: '' })
   useEffect(() => {
     let raf
     let prev = { hp: -1, maxHp: -1, score: -1, kills: -1, dead: null, toast: null, level: -1, xp: -1, atk: -1, wandLevel: -1, stage: -1, stageKills: -1, bossHp: -1, bossMaxHp: -1 }
@@ -409,9 +414,10 @@ function GameHud({ bus, onExit, onRespawn }) {
       if (bus.hp !== prev.hp || bus.maxHp !== prev.maxHp || bus.score !== prev.score || bus.kills !== prev.kills ||
           bus.dead !== prev.dead || toast !== prev.toast || bus.level !== prev.level || bus.xp !== prev.xp || bus.atk !== prev.atk ||
           bus.wandLevel !== prev.wandLevel || bus.stage !== prev.stage || bus.stageKills !== prev.stageKills ||
-          bus.bossHp !== prev.bossHp || bus.bossMaxHp !== prev.bossMaxHp) {
-        prev = { hp: bus.hp, maxHp: bus.maxHp, score: bus.score, kills: bus.kills, dead: bus.dead, toast, level: bus.level, xp: bus.xp, atk: bus.atk, wandLevel: bus.wandLevel, stage: bus.stage, stageKills: bus.stageKills, bossHp: bus.bossHp, bossMaxHp: bus.bossMaxHp }
-        setUi({ hp: bus.hp, maxHp: bus.maxHp, score: bus.score, kills: bus.kills, dead: bus.dead, toast, level: bus.level, xp: bus.xp, xpNext: bus.xpNext, atk: bus.atk, wandLevel: bus.wandLevel, stage: bus.stage, stageKills: bus.stageKills, stageGoal: bus.stageGoal, bossHp: bus.bossHp, bossMaxHp: bus.bossMaxHp })
+          bus.bossHp !== prev.bossHp || bus.bossMaxHp !== prev.bossMaxHp || bus.pendingLv !== prev.pendingLv || JSON.stringify(bus.weapons) !== prev.wsig) {
+        const wsig = JSON.stringify(bus.weapons)
+        prev = { hp: bus.hp, maxHp: bus.maxHp, score: bus.score, kills: bus.kills, dead: bus.dead, toast, level: bus.level, xp: bus.xp, atk: bus.atk, wandLevel: bus.wandLevel, stage: bus.stage, stageKills: bus.stageKills, bossHp: bus.bossHp, bossMaxHp: bus.bossMaxHp, pendingLv: bus.pendingLv, wsig }
+        setUi({ hp: bus.hp, maxHp: bus.maxHp, score: bus.score, kills: bus.kills, dead: bus.dead, toast, level: bus.level, xp: bus.xp, xpNext: bus.xpNext, atk: bus.atk, wandLevel: bus.wandLevel, stage: bus.stage, stageKills: bus.stageKills, stageGoal: bus.stageGoal, bossHp: bus.bossHp, bossMaxHp: bus.bossMaxHp, pendingLv: bus.pendingLv, weapons: { ...bus.weapons } })
       }
       raf = requestAnimationFrame(tick)
     }
@@ -422,9 +428,10 @@ function GameHud({ bus, onExit, onRespawn }) {
   return (
     <>
       <Hud hp={ui.hp} maxHp={ui.maxHp} score={ui.score} kills={ui.kills} toast={ui.toast}
-        level={ui.level} xp={ui.xp} xpNext={ui.xpNext} atk={ui.atk} wandLevel={ui.wandLevel}
+        level={ui.level} xp={ui.xp} xpNext={ui.xpNext} atk={ui.atk} wandLevel={ui.wandLevel} weapons={ui.weapons || {}}
         stage={ui.stage} stageKills={ui.stageKills} stageGoal={ui.stageGoal}
         bossHp={ui.bossHp} bossMaxHp={ui.bossMaxHp} onExit={onExit} />
+      {ui.pendingLv > 0 && !ui.dead && <LevelUp bus={bus} level={ui.level} onPick={onPick} />}
       {ui.dead && <DeathScreen score={ui.score} kills={ui.kills} level={ui.level} stage={ui.stage} onRespawn={onRespawn} onExit={onExit} />}
     </>
   )
@@ -435,7 +442,6 @@ function World({ bus, api }) {
   const decorations = useMemo(() => buildDecorations(), [])
   const stars = useMemo(() => buildStars(), [])
   const enemies = useMemo(() => buildEnemies(), [])
-  const wands = useMemo(() => buildWands(), [])
 
   return (
     <>
@@ -457,12 +463,10 @@ function World({ bus, api }) {
       <directionalLight position={[-45, 25, -60]} intensity={0.7} color="#9fb6ff" />
       <directionalLight position={[0, 18, 55]} intensity={0.5} color="#8fe6d8" />
 
-      <Stars radius={180} depth={60} count={4500} factor={5} saturation={0} fade speed={0.6} />
+      <Stars radius={180} depth={60} count={2200} factor={4} saturation={0} fade speed={0.4} />
       <Moon />
 
       <Ground />
-      <LightPools />
-      <RuneCircle />
       {/* 카메라와 캐릭터 사이에 끼면 화면 좌표로 도려내진다 (occlusionMask.jsx).
           바닥(Ground)은 절대 여기 넣지 말 것 — 경사면에서 하늘로 구멍이 뚫린다. */}
       <Occluders>
@@ -472,9 +476,7 @@ function World({ bus, api }) {
         <WorldTree position={[8, 0, 46]} scale={1.05} />
         {decorations.map((d, i) => <Decoration key={i} {...d} />)}
       </Occluders>
-      <Lanterns />
       {stars.map((s) => <Collectible key={s.id} data={s} bus={bus} api={api} />)}
-      {wands.map((w) => <WandPickup key={w.id} data={w} bus={bus} api={api} />)}
       {enemies.map((e) => <Enemy key={e.id} data={e} bus={bus} api={api} />)}
       {/* 10스테이지마다 깨어나는 보스. 한 마리뿐이라 항상 마운트해두고 잠재웁니다. */}
       <Boss bus={bus} api={api} />
@@ -482,12 +484,12 @@ function World({ bus, api }) {
       {/* 뱀서-style auto skill: fires homing magic missiles at the nearest enemies
           while any 매직완드 is owned (bus.wandLevel > 0). */}
       <MagicWand bus={bus} api={api} />
+      <Weapons bus={bus} />
 
 
       {/* fireflies & mystic motes drifting across the whole clearing */}
-      <Sparkles count={170} scale={[WORLD_RADIUS * 2, 8, WORLD_RADIUS * 2]} position={[0, 3.8, 0]} size={2.8} speed={0.3} opacity={0.85} color="#cfe0ff" />
-      <Sparkles count={55} scale={[WORLD_RADIUS * 1.4, 2, WORLD_RADIUS * 1.4]} position={[0, 0.8, 0]} size={3.6} speed={0.15} opacity={0.7} color="#ffe6a8" />
-      <Sparkles count={45} scale={[WORLD_RADIUS * 1.7, 5, WORLD_RADIUS * 1.7]} position={[0, 2.4, 0]} size={3.2} speed={0.22} opacity={0.6} color="#9ff0dd" />
+      {/* 반딧불 한 겹만(예전 3겹은 화면이 어수선했음) */}
+      <Sparkles count={70} scale={[WORLD_RADIUS * 2, 6, WORLD_RADIUS * 2]} position={[0, 3, 0]} size={2.4} speed={0.25} opacity={0.6} color="#cfe0ff" />
 
       <Player bus={bus} />
     </>
@@ -528,6 +530,7 @@ function Player({ bus }) {
   }, [])
 
   useFrame((_, dtRaw) => {
+    if (bus.paused) return // 레벨업 무기 고르는 동안 멈춤
     const dt = Math.min(dtRaw, 0.05)
     const g = group.current
     if (!g) return
@@ -1235,6 +1238,7 @@ function Enemy({ data, bus, api }) {
   }, [bus])
 
   useFrame((_, dtRaw) => {
+    if (bus.paused) return // 레벨업 무기 고르는 동안 멈춤
     const dt = Math.min(dtRaw, 0.05)
     const s = state.current
     const g = group.current
@@ -1250,10 +1254,14 @@ function Enemy({ data, bus, api }) {
       const spot = spawnPosAwayFrom(bus.playerPos.x, bus.playerPos.z)
       s.x = spot.x; s.z = spot.z
       // 능력치는 "스폰 시점의 스테이지"로 고정됩니다.
-      s.maxHp = stageEnemyHp(bus.stage)
+      const T = ENEMY_TYPES[pickEnemyType(bus.stage)]
+      s.maxHp = Math.round(stageEnemyHp(bus.stage) * T.hp)
       s.hp = s.maxHp
-      s.dmg = stageEnemyDamage(bus.stage)
-      s.speed = stageEnemySpeed(bus.stage)
+      s.dmg = Math.round(stageEnemyDamage(bus.stage) * T.dmg)
+      s.speed = stageEnemySpeed(bus.stage) * T.speed
+      s.scale = T.scale
+      g.scale.setScalar(T.scale)
+      if (core.current) { core.current.material.color.set(T.color); core.current.material.emissive.set(T.glow) }
       s.mode = 'roam'; s.timer = 0; s.cool = 0; s.struck = false; s.hurtT = 0
       s.seen = bus.attackSeq // 부활 직후 지난 공격에 맞은 것으로 처리되지 않도록
       s.alive = true
@@ -1279,21 +1287,21 @@ function Enemy({ data, bus, api }) {
         s.struck = true
         // damage lands ONLY here, and only if still in range and not mid-dodge.
         // pass the lunge direction so the player reels & is knocked back away from us.
-        if (dist < ENEMY_HITRANGE && !bus.invuln && !bus.dead) api.damage(s.dmg, s.lx, s.lz)
+        if (dist < ENEMY_HITRANGE * (s.scale || 1) && !bus.invuln && !bus.dead) api.damage(s.dmg, s.lx, s.lz)
       }
       s.timer -= dt
       if (s.timer <= 0) { s.mode = 'recover'; s.timer = ENEMY_RECOVER; s.cool = ENEMY_RECOVER + 0.5 }
     } else if (s.mode === 'recover') {
       s.timer -= dt
       if (s.timer <= 0) s.mode = 'chase'
-    } else if (dist < ENEMY_AGGRO) {
-      if (dist > ENEMY_REACH) { s.x += nx * s.speed * dt; s.z += nz * s.speed * dt; s.mode = 'chase' }
-      else if (s.cool <= 0) { s.mode = 'windup'; s.timer = ENEMY_WINDUP } // in range → telegraph
-      else s.mode = 'chase'
     } else {
-      s.mode = 'roam'
-      s.x += Math.sin(performance.now() * 0.0004 + data.id) * 0.6 * dt
-      s.z += Math.cos(performance.now() * 0.0005 + data.id) * 0.6 * dt
+      // 어디에 있든 곧장 나를 쫓아와 공격 — 서로 겹치지 않게 살짝 비켜 감
+      const reach = ENEMY_REACH * (s.scale || 1)
+      if (dist > reach) {
+        const side = Math.sin(data.id * 2.3) * 0.35
+        s.x += (nx - nz * side) * s.speed * dt; s.z += (nz + nx * side) * s.speed * dt; s.mode = 'chase'
+      } else if (s.cool <= 0) { s.mode = 'windup'; s.timer = ENEMY_WINDUP } // in range → telegraph
+      else s.mode = 'chase'
     }
 
     // player attacking this enemy — damage / reach / knockback come from the current combo step
@@ -1322,8 +1330,9 @@ function Enemy({ data, bus, api }) {
     g.position.set(s.x, bobY, s.z)
     g.rotation.y += dt * (s.mode === 'windup' ? 5 : 1.5) // spin up while charging
     if (bar.current) {
-      bar.current.scale.x = Math.max(0.001, s.hp / s.maxHp)
-      bar.current.parent.lookAt(p.x, bobY, p.z)
+      const hurtNow = s.hp < s.maxHp
+      bar.current.parent.visible = hurtNow // 다친 적만 체력 바(화면이 덜 어수선하게)
+      if (hurtNow) { bar.current.scale.x = Math.max(0.001, s.hp / s.maxHp); bar.current.parent.lookAt(p.x, bobY, p.z) }
     }
     // core glow: ramp up on wind-up (the tell), flare on strike, flash on hurt
     if (core.current) {
@@ -1355,15 +1364,10 @@ function Enemy({ data, bus, api }) {
     // 스폰 전까지는 숨어 있습니다. 위치·표시는 useFrame의 스폰 분기가 잡아줍니다.
     <group ref={group} position={[0, 1.1, 0]} visible={false}>
       <mesh ref={core} castShadow>
-        <icosahedronGeometry args={[0.55, 0]} />
+        <icosahedronGeometry args={[0.55, 1]} />
         {/* strong emissive (no per-enemy light) so killing/hiding it never changes
             the scene light count → no shader recompile hitch on kill. */}
         <meshStandardMaterial color="#2a1140" emissive="#7b2fd6" emissiveIntensity={1.3} roughness={0.4} toneMapped={false} />
-      </mesh>
-      {/* spiky aura */}
-      <mesh>
-        <icosahedronGeometry args={[0.75, 0]} />
-        <meshStandardMaterial color="#b060ff" wireframe transparent opacity={0.4} toneMapped={false} />
       </mesh>
       {/* telegraph danger ring (shown only while winding up / striking) */}
       <mesh ref={tele} visible={false} rotation={[-Math.PI / 2, 0, 0]}>
@@ -1371,7 +1375,7 @@ function Enemy({ data, bus, api }) {
         <meshBasicMaterial ref={teleMat} color="#ff3b3b" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
       </mesh>
       {/* health bar (billboarded group) */}
-      <group position={[0, 1.05, 0]}>
+      <group position={[0, 1.05, 0]} visible={false}>
         <mesh position={[0, 0, -0.01]}>
           <planeGeometry args={[1, 0.12]} />
           <meshBasicMaterial color="#1a0a26" />
@@ -1412,6 +1416,7 @@ function Boss({ bus, api }) {
   }, [bus])
 
   useFrame((_, dtRaw) => {
+    if (bus.paused) return // 레벨업 무기 고르는 동안 멈춤
     const dt = Math.min(dtRaw, 0.05)
     const s = state.current
     const g = group.current
@@ -1595,44 +1600,6 @@ function Collectible({ data, bus, api }) {
   )
 }
 
-// ── 매직완드 pickup — a floating staff; walking over it grants a wand stack ────────
-function WandPickup({ data, bus, api }) {
-  const ref = useRef()
-  const got = useRef(false)
-  useFrame((_, dt) => {
-    const m = ref.current
-    if (!m || got.current) return
-    m.rotation.y += dt * 2
-    m.position.y = 0.95 + Math.sin(performance.now() * 0.003 + data.id) * 0.2
-    const dx = bus.playerPos.x - data.x, dz = bus.playerPos.z - data.z
-    if (Math.hypot(dx, dz) < 1.5) {
-      got.current = true
-      m.visible = false
-      api.pickWand()
-    }
-  })
-  return (
-    <group ref={ref} position={[data.x, 0.95, data.z]}>
-      {/* staff shaft */}
-      <mesh rotation={[0, 0, 0.18]} castShadow>
-        <cylinderGeometry args={[0.045, 0.055, 0.95, 8]} />
-        <meshStandardMaterial color="#8a6a42" roughness={0.7} />
-      </mesh>
-      {/* glowing crystal tip */}
-      <mesh position={[0.11, 0.52, 0]}>
-        <icosahedronGeometry args={[0.17, 0]} />
-        <meshStandardMaterial color="#cfe6ff" emissive="#5aa8ff" emissiveIntensity={2.6} toneMapped={false} />
-      </mesh>
-      {/* halo ring */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>
-        <ringGeometry args={[0.42, 0.52, 22]} />
-        <meshBasicMaterial color="#7fc0ff" transparent opacity={0.5} side={THREE.DoubleSide} toneMapped={false} />
-      </mesh>
-      <Sparkles count={12} scale={1.5} size={3} speed={0.5} color="#bfe0ff" />
-    </group>
-  )
-}
-
 // Scratch buffer so nearest-enemy scans allocate nothing on the hot path.
 const _cand = []
 function nearestEnemies(bus, n, maxRange) {
@@ -1673,6 +1640,7 @@ function MagicWand({ bus }) {
   }
 
   useFrame((_, dtRaw) => {
+    if (bus.paused) return
     const dt = Math.min(dtRaw, 0.05)
 
     // fire
@@ -1739,121 +1707,18 @@ function Ground() {
       {/* luminous enchanted central clearing (soft teal-blue) */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]} receiveShadow>
         <circleGeometry args={[WORLD_RADIUS * 0.5, 72]} />
-        <meshStandardMaterial color="#3a5578" roughness={1} />
+        <meshStandardMaterial color="#334a72" roughness={1} />
       </mesh>
-      {/* soft bright heart of the clearing → a gentle radial-glow feel underfoot */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.010, 0]}>
-        <circleGeometry args={[WORLD_RADIUS * 0.3, 64]} />
-        <meshBasicMaterial color="#4a6f96" transparent opacity={0.38} depthWrite={false} toneMapped={false} />
-      </mesh>
-      {/* concentric ripple rings radiating outward for depth */}
-      {[0.62, 0.74, 0.86].map((f, i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.011, 0]}>
-          <ringGeometry args={[WORLD_RADIUS * f - 0.12, WORLD_RADIUS * f, 120]} />
-          <meshBasicMaterial color="#5f7ac0" transparent opacity={0.16} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
-        </mesh>
-      ))}
       {/* glowing ring marking the clearing edge */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
         <ringGeometry args={[WORLD_RADIUS * 0.5 - 0.35, WORLD_RADIUS * 0.5, 96]} />
-        <meshBasicMaterial color="#6f8ad0" transparent opacity={0.55} side={THREE.DoubleSide} toneMapped={false} />
+        <meshBasicMaterial color="#6f8ad0" transparent opacity={0.3} side={THREE.DoubleSide} toneMapped={false} />
       </mesh>
       {/* glowing world boundary */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
         <ringGeometry args={[WORLD_RADIUS - 0.5, WORLD_RADIUS + 0.5, 160]} />
         <meshBasicMaterial color="#3a5bd0" transparent opacity={0.5} side={THREE.DoubleSide} toneMapped={false} />
       </mesh>
-    </group>
-  )
-}
-
-// ── Bioluminescent light-pools glowing softly on the clearing floor ──
-function LightPools() {
-  const pools = useMemo(() => {
-    const cols = ['#6fe0d0', '#8fb0ff', '#c9a0ff', '#ffd98a', '#9ff0dd']
-    const out = []
-    for (let i = 0; i < 15; i++) {
-      const a = Math.random() * Math.PI * 2
-      const r = rand(4, WORLD_RADIUS * 0.82)
-      out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, s: rand(1.4, 3.8), c: cols[i % cols.length] })
-    }
-    return out
-  }, [])
-  return (
-    <group>
-      {pools.map((p, i) => (
-        <group key={i} position={[p.x, 0.016, p.z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <mesh>
-            <circleGeometry args={[p.s, 28]} />
-            <meshBasicMaterial color={p.c} transparent opacity={0.13} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0, 0.001]}>
-            <circleGeometry args={[p.s * 0.42, 24]} />
-            <meshBasicMaterial color={p.c} transparent opacity={0.18} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
-          </mesh>
-        </group>
-      ))}
-    </group>
-  )
-}
-
-// ── A slowly-turning magic rune circle inscribed on the central clearing ──
-function RuneCircle() {
-  const g = useRef()
-  useFrame((_, dt) => { if (g.current) g.current.rotation.z += dt * 0.06 })
-  const spokes = 14
-  return (
-    <group position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      <group ref={g}>
-        <mesh><ringGeometry args={[5.2, 5.5, 90]} /><meshBasicMaterial color="#7fa0e6" transparent opacity={0.45} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
-        <mesh><ringGeometry args={[6.7, 6.82, 90]} /><meshBasicMaterial color="#8fe0d0" transparent opacity={0.4} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
-        <mesh><ringGeometry args={[7.4, 7.46, 90]} /><meshBasicMaterial color="#bcd4ff" transparent opacity={0.3} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
-        {Array.from({ length: spokes }).map((_, i) => {
-          const a = (i / spokes) * Math.PI * 2
-          return (
-            <mesh key={i} position={[Math.cos(a) * 6.1, Math.sin(a) * 6.1, 0]} rotation={[0, 0, a]}>
-              <planeGeometry args={[0.9, 0.09]} />
-              <meshBasicMaterial color="#cfe0ff" transparent opacity={0.5} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
-            </mesh>
-          )
-        })}
-      </group>
-    </group>
-  )
-}
-
-// ── Glowing lanterns drifting & bobbing over the clearing ──
-function Lanterns() {
-  const data = useMemo(() => {
-    const cols = ['#ffcf7a', '#8fe0ff', '#ff9db1', '#c9a0ff', '#9ff0dd']
-    const out = []
-    for (let i = 0; i < 10; i++) {
-      const a = Math.random() * Math.PI * 2
-      const r = rand(8, WORLD_RADIUS * 0.85)
-      out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: rand(2.4, 6), c: cols[i % cols.length], ph: Math.random() * 6.28, sp: rand(0.3, 0.7), s: rand(0.7, 1.2) })
-    }
-    return out
-  }, [])
-  const grp = useRef()
-  useFrame(() => {
-    const g = grp.current
-    if (!g) return
-    const t = performance.now() * 0.001
-    for (let i = 0; i < g.children.length; i++) {
-      const d = data[i], c = g.children[i]
-      c.position.y = d.y + Math.sin(t * d.sp + d.ph) * 0.5
-      c.position.x = d.x + Math.sin(t * d.sp * 0.6 + d.ph) * 0.7
-    }
-  })
-  return (
-    <group ref={grp}>
-      {data.map((d, i) => (
-        <group key={i} position={[d.x, d.y, d.z]} scale={d.s}>
-          <mesh><sphereGeometry args={[0.2, 14, 14]} /><meshStandardMaterial color={d.c} emissive={d.c} emissiveIntensity={2.4} toneMapped={false} /></mesh>
-          <mesh><sphereGeometry args={[0.42, 14, 14]} /><meshBasicMaterial color={d.c} transparent opacity={0.22} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} /></mesh>
-          <Sparkles count={6} scale={1.3} size={2} speed={0.3} color={d.c} />
-        </group>
-      ))}
     </group>
   )
 }
@@ -1870,12 +1735,11 @@ function WorldTree({ position, scale = 1 }) {
       {canopy.map((c, i) => (
         <mesh key={i} castShadow position={[c[0], c[1], c[2]]}>
           <icosahedronGeometry args={[c[3], 0]} />
-          <meshStandardMaterial color="#39608f" emissive="#4fd0c0" emissiveIntensity={0.55} roughness={0.7} flatShading />
+          <meshStandardMaterial color="#3d5a8c" emissive="#4fb8c0" emissiveIntensity={0.25} roughness={0.8} flatShading />
         </mesh>
       ))}
       {/* heart-glow + blossom motes */}
-      <mesh position={[0, 9.4, 0]}><sphereGeometry args={[0.9, 16, 16]} /><meshBasicMaterial color="#8fe6ff" transparent opacity={0.3} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} /></mesh>
-      <Sparkles count={46} scale={[8, 7, 8]} position={[0, 9.4, 0]} size={3} speed={0.25} opacity={0.9} color="#bfe9ff" />
+
       {/* one STATIC point light (never toggled → no shader-recompile hitch) */}
       <pointLight position={[0, 9, 0]} color="#7fe0d0" intensity={1.3} distance={46} />
     </group>
@@ -1891,17 +1755,9 @@ function Decoration({ kind, x, z, s, rot, color }) {
           <cylinderGeometry args={[0.15, 0.26, 2.2, 7]} />
           <meshStandardMaterial color="#241f38" roughness={0.95} />
         </mesh>
-        <mesh castShadow position={[0, 2.7, 0]}>
-          <icosahedronGeometry args={[1.15, 0]} />
-          <meshStandardMaterial color={color} roughness={0.85} flatShading />
-        </mesh>
-        <mesh castShadow position={[0.5, 3.3, 0.2]}>
-          <icosahedronGeometry args={[0.68, 0]} />
-          <meshStandardMaterial color={color} roughness={0.85} flatShading />
-        </mesh>
-        <mesh castShadow position={[-0.42, 3.4, -0.28]}>
-          <icosahedronGeometry args={[0.58, 0]} />
-          <meshStandardMaterial color={color} roughness={0.85} flatShading />
+        <mesh castShadow position={[0, 2.9, 0]}>
+          <icosahedronGeometry args={[1.3, 1]} />
+          <meshStandardMaterial color={color} roughness={0.9} flatShading />
         </mesh>
       </group>
     )
@@ -1930,11 +1786,6 @@ function Decoration({ kind, x, z, s, rot, color }) {
         <mesh castShadow>
           <dodecahedronGeometry args={[0.8, 0]} />
           <meshStandardMaterial color="#1c2236" roughness={1} flatShading />
-        </mesh>
-        {/* moss cap */}
-        <mesh position={[0, 0.32, 0]} scale={[1, 0.5, 1]}>
-          <sphereGeometry args={[0.55, 8, 8]} />
-          <meshStandardMaterial color="#233a2c" roughness={1} flatShading />
         </mesh>
       </group>
     )
@@ -2038,18 +1889,15 @@ function scatterPos(minR, maxR) {
 
 function buildDecorations() {
   const out = []
-  const treeColors = ['#1f3a4d', '#20404a', '#254a3e', '#2a4a52']
-  const pineColors = ['#1c3340', '#213f3a', '#1f3a4d']
+  const treeColors = ['#2c4370', '#2a4a66', '#324a78']
+  const pineColors = ['#253c62', '#284460']
   const shroom = ['#c74b6b', '#b85cd0', '#d08a3a']
   const petals = ['#8fb0ff', '#c98fff', '#ffd76a', '#ff9db1']
 
-  for (let i = 0; i < 26; i++) { const { x, z } = scatterPos(7, WORLD_RADIUS - 3); out.push({ kind: 'tree', x, z, s: rand(0.8, 1.6), rot: rand(0, 6.28), color: treeColors[i % treeColors.length] }) }
-  for (let i = 0; i < 20; i++) { const { x, z } = scatterPos(7, WORLD_RADIUS - 3); out.push({ kind: 'pine', x, z, s: rand(0.7, 1.5), rot: rand(0, 6.28), color: pineColors[i % pineColors.length] }) }
-  for (let i = 0; i < 22; i++) { const { x, z } = scatterPos(5, WORLD_RADIUS - 1); out.push({ kind: 'rock', x, z, s: rand(0.45, 1.5), rot: rand(0, 6.28) }) }
-  for (let i = 0; i < 11; i++) { const { x, z } = scatterPos(8, WORLD_RADIUS - 4); out.push({ kind: 'crystal', x, z, s: rand(0.8, 1.7), rot: rand(0, 6.28) }) }
-  for (let i = 0; i < 26; i++) { const { x, z } = scatterPos(4, WORLD_RADIUS - 2); out.push({ kind: 'mushroom', x, z, s: rand(0.7, 1.5), rot: rand(0, 6.28), color: shroom[i % shroom.length] }) }
-  for (let i = 0; i < 44; i++) { const { x, z } = scatterPos(3, WORLD_RADIUS - 2); out.push({ kind: 'flower', x, z, s: rand(0.7, 1.4), rot: rand(0, 6.28), color: petals[i % petals.length] }) }
-  for (let i = 0; i < 40; i++) { const { x, z } = scatterPos(3, WORLD_RADIUS - 1); out.push({ kind: 'grass', x, z, s: rand(0.7, 1.6), rot: rand(0, 6.28) }) }
+  // 단순하게: 나무·바위만 적당히(작은 꽃·풀·버섯·수정은 화면을 어수선하게 해서 뺌)
+  for (let i = 0; i < 16; i++) { const { x, z } = scatterPos(9, WORLD_RADIUS - 3); out.push({ kind: 'tree', x, z, s: rand(0.8, 1.6), rot: rand(0, 6.28), color: treeColors[i % treeColors.length] }) }
+  for (let i = 0; i < 14; i++) { const { x, z } = scatterPos(9, WORLD_RADIUS - 3); out.push({ kind: 'pine', x, z, s: rand(0.7, 1.5), rot: rand(0, 6.28), color: pineColors[i % pineColors.length] }) }
+  for (let i = 0; i < 10; i++) { const { x, z } = scatterPos(8, WORLD_RADIUS - 1); out.push({ kind: 'rock', x, z, s: rand(0.45, 1.5), rot: rand(0, 6.28) }) }
   // boundary pillars evenly ringing the arena edge
   const P = 26
   for (let i = 0; i < P; i++) { const a = (i / P) * Math.PI * 2; out.push({ kind: 'pillar', x: Math.cos(a) * WORLD_RADIUS, z: Math.sin(a) * WORLD_RADIUS, s: rand(0.9, 1.2), rot: a }) }
@@ -2069,23 +1917,32 @@ function buildStars() {
 // 적은 죽어도 사라지지 않고 일정 시간 뒤 되살아납니다. 컴포넌트를 매번
 // 마운트/언마운트하면 프레임이 튀므로, 고정 크기 풀을 돌려 쓰는 방식입니다.
 // 풀 크기가 동시 등장 가능한 최대 적 수이고, 그중 몇이 활성인지는 스테이지가 정합니다.
-const ENEMY_POOL = 30
-const ENEMY_RESPAWN_MS = 2600
-const ENEMY_SPAWN_MIN_D = 26   // 플레이어 코앞에 튀어나오지 않도록 최소 거리
-const ENEMY_SPAWN_MAX_D = 46
+const ENEMY_POOL = 56
+const ENEMY_RESPAWN_MS = 1100
+const ENEMY_SPAWN_MIN_D = 20   // 플레이어 코앞에 튀어나오지 않도록 최소 거리
+const ENEMY_SPAWN_MAX_D = 36
 
-function stageEnemyHp(stage) { return Math.round(100 * (1 + (stage - 1) * 0.35)) }
-function stageEnemyDamage(stage) { return 16 + (stage - 1) * 3 }
-function stageEnemySpeed(stage) { return Math.min(6.2, 3.4 + (stage - 1) * 0.25) }
-/**
- * 스테이지가 오를수록 동시에 덤비는 수가 늘어납니다 (풀 크기가 상한).
- * 1스테이지 6마리로 시작해 한 단계마다 1~2마리씩 붙고, 20스테이지에서 정원(30)이 찹니다.
- */
-function stageActiveCount(stage) { return Math.min(ENEMY_POOL, 5 + Math.round(stage * 1.3)) }
+function stageEnemyHp(stage) { return Math.round(100 * (1 + (stage - 1) * 0.45)) }
+function stageEnemyDamage(stage) { return 18 + (stage - 1) * 4 }
+function stageEnemySpeed(stage) { return Math.min(6.4, 3.8 + (stage - 1) * 0.25) }
+/** 스테이지가 오를수록 동시에 덤비는 수가 늘어납니다 (풀 크기가 상한). */
+// 적 종류: 보통 / 날쌘 놈(작고 빠름, 2스테이지부터) / 덩치(크고 단단, 3스테이지부터)
+const ENEMY_TYPES = {
+  normal: { hp: 1, speed: 1, dmg: 1, scale: 1, color: '#2a1140', glow: '#8a3cf0' },
+  swift: { hp: 0.55, speed: 1.45, dmg: 0.7, scale: 0.72, color: '#0f2a3a', glow: '#3cc8f0' },
+  brute: { hp: 2.6, speed: 0.72, dmg: 1.6, scale: 1.45, color: '#3a0f18', glow: '#f04a5a' },
+}
+function pickEnemyType(stage) {
+  const r = Math.random()
+  if (stage >= 3 && r < 0.13) return 'brute'
+  if (stage >= 2 && r < 0.38) return 'swift'
+  return 'normal'
+}
+function stageActiveCount(stage) { return Math.min(ENEMY_POOL, 10 + Math.round(stage * 2.6)) } // 1스테이지 13마리 → 18스테이지쯤 정원(56)
 /** 다음 스테이지까지 필요한 처치 수. */
-function stageGoalFor(stage) { return 8 + (stage - 1) * 4 }
+function stageGoalFor(stage) { return 15 + (stage - 1) * 6 }
 function stageScoreFor(stage) { return 50 + (stage - 1) * 15 }
-function stageXpFor(stage) { return 40 + (stage - 1) * 8 }
+function stageXpFor(stage) { return 22 + (stage - 1) * 5 }
 
 // ── 보스 ──────────────────────────────────────────────────────────────────────
 // 10스테이지마다 보스가 나옵니다. 보스 스테이지에서는 처치 수를 채워도 넘어가지
@@ -2128,14 +1985,6 @@ function buildEnemies() {
   return out
 }
 
-function buildWands() {
-  const out = []
-  for (let i = 0; i < 4; i++) {
-    const { x, z } = scatterPos(6, WORLD_RADIUS - 6)
-    out.push({ id: i, x, z })
-  }
-  return out
-}
 
 // ── HUD 디자인 ────────────────────────────────────────────────────────────────
 // 달빛 톤의 얇은 선·유리 질감으로 통일. 이모지·알약 배지 대신 작은 선 아이콘과 숫자만.
@@ -2168,6 +2017,27 @@ const HUD_CSS = `
 .mh-item .ic svg{width:16px;height:16px}
 .mh-item .ic em{position:absolute;right:-5px;bottom:-5px;min-width:15px;height:15px;border-radius:8px;background:#6a7fe0;font-style:normal;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 3px}
 .mh-item .tx{font-size:11px;line-height:1.35}.mh-item .tx small{display:block;font-size:10px;color:rgba(210,220,255,.5)}
+.mh-weps{display:flex;gap:7px;flex-wrap:wrap;padding-top:7px;border-top:1px solid rgba(255,255,255,.07)}
+.mh-weps .ic{position:relative;width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);animation:mhPop .35s cubic-bezier(.16,1,.3,1)}
+.mh-weps .ic svg{width:17px;height:17px}
+.mh-weps .ic em{position:absolute;right:-5px;bottom:-5px;min-width:15px;height:15px;border-radius:8px;background:#5a6cc8;color:#fff;font-style:normal;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 3px}
+.mh-lv{position:absolute;inset:0;z-index:1005;display:flex;align-items:center;justify-content:center;background:rgba(6,8,20,.62);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-family:'Noto Sans KR',sans-serif;color:#eef2ff;padding:20px}
+.mh-lv .box{width:min(640px,100%);text-align:center;animation:mhIn .25s ease both}
+.mh-lv h2{margin:0;font-size:12px;font-weight:500;letter-spacing:.3em;color:rgba(190,205,255,.65)}
+.mh-lv h3{margin:6px 0 18px;font-size:22px;font-weight:600}
+.mh-lv .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media (max-width:560px){.mh-lv .cards{grid-template-columns:1fr}}
+.mh-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px;border-radius:14px;cursor:pointer;font-family:inherit;color:inherit;
+  background:linear-gradient(180deg,rgba(26,32,66,.92),rgba(16,20,44,.92));border:1px solid rgba(190,205,255,.16);transition:transform .12s,border-color .12s}
+.mh-card:hover,.mh-card:active{transform:translateY(-2px);border-color:rgba(190,205,255,.45)}
+.mh-card .top{display:flex;align-items:center;gap:10px;width:100%}
+.mh-card .ico{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);flex-shrink:0}
+.mh-card .ico svg{width:22px;height:22px}
+.mh-card b{font-size:15px;font-weight:600}
+.mh-card .tag{margin-left:auto;font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.18);color:rgba(220,228,255,.8);white-space:nowrap}
+.mh-card .tag.new{border-color:rgba(255,214,140,.6);color:#ffd98c}
+.mh-card p{margin:0;font-size:12px;line-height:1.5;color:rgba(215,222,255,.72)}
+.mh-card kbd{font-family:inherit;font-size:10px;color:rgba(200,210,255,.4);margin-top:auto}
 .mh-top{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;pointer-events:auto}
 .mh-ib{width:38px;height:38px;border-radius:12px;border:1px solid rgba(190,205,255,.18);background:rgba(14,18,40,.55);color:#dfe7ff;
   display:flex;align-items:center;justify-content:center;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:0}
@@ -2255,7 +2125,7 @@ function TopButtons({ onExit }) {
 }
 
 // ── HUD / overlays ────────────────────────────────────────────────────────────
-function Hud({ hp, maxHp, score, kills, toast, level, xp, xpNext, atk, wandLevel = 0,
+function Hud({ hp, maxHp, score, kills, toast, level, xp, xpNext, atk, wandLevel = 0, weapons = {},
                stage = 1, stageKills = 0, stageGoal = 8, bossHp = 0, bossMaxHp = 0, onExit }) {
   const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100))
   const xpPct = Math.max(0, Math.min(100, (xp / xpNext) * 100))
@@ -2287,13 +2157,17 @@ function Hud({ hp, maxHp, score, kills, toast, level, xp, xpNext, atk, wandLevel
           <span>{Ico.shard}<b>{score}</b></span>
           <span>{Ico.kill}<b>{kills}</b></span>
         </div>
-        {/* 아이템은 얻었을 때만 — 빈 칸·설명이 늘 떠 있으면 어수선해서 */}
-        {wandLevel > 0 && (
-          <div className="mh-item" key={wandLevel}>
-            <div className="ic">{Ico.wand}<em>{wandLevel}</em></div>
-            <div className="tx">매직완드<small>미사일 {Math.min(wandLevel, 5)}발 · {wandInterval(wandLevel).toFixed(1)}초마다</small></div>
-          </div>
-        )}
+        {/* 가진 무기: 아이콘 + 레벨(얻었을 때만) */}
+        {(() => {
+          const own = Object.keys(WEAPONS).map((k) => [k, k === 'wand' ? wandLevel : weapons[k] || 0]).filter(([, lv]) => lv > 0)
+          return own.length > 0 && (
+            <div className="mh-weps">
+              {own.map(([k, lv]) => (
+                <div key={k} className="ic" style={{ color: WEAPONS[k].color }} title={`${WEAPONS[k].name} Lv.${lv}`}>{WeaponIcon[k]}<em>{lv}</em></div>
+              ))}
+            </div>
+          )
+        })()}
       </div>
 
       {bossFight && (
@@ -2305,6 +2179,40 @@ function Hud({ hp, maxHp, score, kills, toast, level, xp, xpNext, atk, wandLevel
 
       <TopButtons onExit={onExit} />
       {toast && <div className="mh-toast">{toast}</div>}
+    </div>
+  )
+}
+
+// ── 레벨업: 무기(또는 능력치) 카드 3장 중 하나 고르기 — 고르는 동안 게임은 멈춰 있어요 ──
+function LevelUp({ bus, level, onPick }) {
+  const [cards, setCards] = useState(() => rollChoices(bus))
+  const pick = (c) => { onPick(c); setCards(rollChoices(bus)) } // 레벨업이 몇 번 쌓였으면 바로 다음 카드
+  useEffect(() => { // 키보드 1~3
+    const id = setInterval(() => { if (bus.pickKey) { const c = cards[bus.pickKey - 1]; bus.pickKey = 0; if (c) pick(c) } }, 60)
+    return () => clearInterval(id)
+  })
+  return (
+    <div className="mh-lv" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="box">
+        <h2>LEVEL UP</h2>
+        <h3>Lv {level} · 하나를 고르세요</h3>
+        <div className="cards">
+          {cards.map((c, i) => {
+            const w = c.type === 'weapon' ? WEAPONS[c.key] : null
+            return (
+              <button key={c.type + c.key} className="mh-card" onClick={() => pick(c)}>
+                <div className="top">
+                  <div className="ico" style={{ color: w ? w.color : '#cfe0ff' }}>{WeaponIcon[c.key]}</div>
+                  <b>{w ? w.name : c.name}</b>
+                  {w && <span className={`tag${c.lv ? '' : ' new'}`}>{c.lv ? `Lv ${c.lv} → ${c.lv + 1}` : '새 무기'}</span>}
+                </div>
+                <p>{w ? w.desc(c.lv + 1) : c.desc}{w && c.lv + 1 === MAX_WEAPON_LV ? ' · 최고 레벨' : ''}</p>
+                <kbd>{i + 1}</kbd>
+              </button>
+            )
+          })}
+        </div>
+      </div>
     </div>
   )
 }
